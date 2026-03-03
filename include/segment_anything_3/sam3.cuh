@@ -64,11 +64,10 @@ public:
 
   SAM3(const std::string &engine_path, float score_threshold = 0.5f, float mask_threshold = 0.5f);
   ~SAM3();
-  std::vector<cv::Mat> instance_segmentation(const cv::Mat &input);
-  cv::Mat get_visualization_image(bool is_instance_segmentation);
+  cv::Mat instance_segmentation(const cv::Mat &input);
+  cv::Mat semantic_segmentation(const cv::Mat &input);
 
 private:
-  void setup_color_palette_();
   void allocate_io_buffers_();
   void load_engine_();
   void ensure_opencv_buffers_(int height, int width);
@@ -84,10 +83,9 @@ private:
   size_t sam3_input_w_, sam3_input_h_, opencv_inbytes_;
 
   std::vector<void *> io_host_buffers_, input_gpu_, output_gpu_;
-  cv::Mat input_image_, vis_image_;
-  uint8_t *input_ptr_{nullptr}, *vis_image_gpu_{nullptr};
+  cv::Mat input_image_;
+  uint8_t *input_ptr_{nullptr};
   void *opencv_input_{nullptr};
-  float3 *colpal_gpu_;
 
   const std::string engine_path_;
   std::unique_ptr<nvinfer1::IRuntime> trt_runtime_;

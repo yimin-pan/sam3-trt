@@ -115,11 +115,47 @@ endif()
 
 # Instance segmentation example executable
 add_executable(example_instance_segmentation src/example_instance_segmentation.cpp)
+set_target_properties(example_instance_segmentation PROPERTIES
+  WIN32_EXECUTABLE FALSE
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
+)
+target_include_directories(example_instance_segmentation PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/include/segment_anything_3
+)
+target_include_directories(example_instance_segmentation SYSTEM PRIVATE
+  ${OpenCV_INCLUDE_DIRS}
+  ${TENSORRT_INCLUDE_DIR}
+)
 target_link_libraries(example_instance_segmentation
   sam3_trt
   ${OpenCV_LIBRARIES}
 )
+if(MSVC)
+  target_link_options(example_instance_segmentation PRIVATE /SUBSYSTEM:CONSOLE)
+endif()
 
+# Semantic segmentation example executable
+add_executable(example_semantic_segmentation src/example_semantic_segmentation.cpp)
+set_target_properties(example_semantic_segmentation PROPERTIES
+  WIN32_EXECUTABLE FALSE
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
+)
+target_include_directories(example_semantic_segmentation PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/include/segment_anything_3
+)
+target_include_directories(example_semantic_segmentation SYSTEM PRIVATE
+  ${OpenCV_INCLUDE_DIRS}
+  ${TENSORRT_INCLUDE_DIR}
+)
+target_link_libraries(example_semantic_segmentation
+  sam3_trt
+  ${OpenCV_LIBRARIES}
+)
+if(MSVC)
+  target_link_options(example_semantic_segmentation PRIVATE /SUBSYSTEM:CONSOLE)
+endif()
 
 # On Windows with prebuilt OpenCV, copy all opencv_world*.dll next to the exe
 if(WIN32 AND DEFINED OPENCV_PREFIX)
@@ -130,8 +166,10 @@ if(WIN32 AND DEFINED OPENCV_PREFIX)
       foreach(_dll ${OPENCV_WORLD_DLLS})
         add_custom_command(TARGET example_instance_segmentation POST_BUILD
           COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:example_instance_segmentation>"
-          COMMENT "Copying OpenCV DLL to output directory"
-        )
+          COMMENT "Copying OpenCV DLL to output directory")
+        add_custom_command(TARGET example_semantic_segmentation POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:example_semantic_segmentation>"
+          COMMENT "Copying OpenCV DLL to output directory")
       endforeach()
       break()
     endif()
@@ -147,8 +185,10 @@ if(WIN32 AND DEFINED TENSORRT_ROOT)
       foreach(_dll ${_trt_dlls})
         add_custom_command(TARGET example_instance_segmentation POST_BUILD
           COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:example_instance_segmentation>"
-          COMMENT "Copying TensorRT DLL to output directory"
-        )
+          COMMENT "Copying TensorRT DLL to output directory")
+        add_custom_command(TARGET example_semantic_segmentation POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:example_semantic_segmentation>"
+          COMMENT "Copying TensorRT DLL to output directory")
       endforeach()
     endif()
   endforeach()
@@ -156,7 +196,7 @@ endif()
 
 # Install
 install(DIRECTORY include/ DESTINATION include)
-install(TARGETS sam3_trt example_instance_segmentation
+install(TARGETS sam3_trt example_instance_segmentation example_semantic_segmentation
   RUNTIME DESTINATION bin
   LIBRARY DESTINATION lib
   ARCHIVE DESTINATION lib
