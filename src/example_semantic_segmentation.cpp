@@ -10,15 +10,6 @@
 
 namespace {
 
-// Color map for semantic segmentation (this executable only). BGR for OpenCV.
-// Single foreground color or small palette for semantic overlay.
-static const std::vector<cv::Vec3b> kSemanticColorMap = {
-    {118, 185, 0},  // teal (main foreground)
-    {0, 159, 230},  // orange
-    {233, 180, 86}, // sky blue
-    {66, 228, 240}, // yellow
-};
-
 void print_usage(const char *prog) {
   std::cerr << "Usage: " << prog << " <image_path> [sam3_trt_path]\n"
             << "  image_path     Path to input image (required).\n"
@@ -51,8 +42,7 @@ int main(int argc, char **argv) {
 
   // Overlay mask with image
   const float overlay_alpha = 0.45f;
-  const cv::Vec3b overlay_color =
-      kSemanticColorMap.empty() ? cv::Vec3b(0, 255, 0) : kSemanticColorMap[0];
+  const cv::Vec3b overlay_color = {0, 255, 0};
   cv::Mat overlay = image.clone();
   for (int y = 0; y < semantic_vis.rows; ++y) {
     const uint8_t *semantic = semantic_vis.ptr<uint8_t>(y);

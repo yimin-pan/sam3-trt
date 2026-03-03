@@ -157,6 +157,28 @@ if(MSVC)
   target_link_options(example_semantic_segmentation PRIVATE /SUBSYSTEM:CONSOLE)
 endif()
 
+# Benchmark executable
+add_executable(benchmark src/benchmark.cpp)
+set_target_properties(benchmark PROPERTIES
+  WIN32_EXECUTABLE FALSE
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
+)
+target_include_directories(benchmark PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/include/segment_anything_3
+)
+target_include_directories(benchmark SYSTEM PRIVATE
+  ${OpenCV_INCLUDE_DIRS}
+  ${TENSORRT_INCLUDE_DIR}
+)
+target_link_libraries(benchmark
+  sam3_trt
+  ${OpenCV_LIBRARIES}
+)
+if(MSVC)
+  target_link_options(benchmark PRIVATE /SUBSYSTEM:CONSOLE)
+endif()
+
 # On Windows with prebuilt OpenCV, copy all opencv_world*.dll next to the exe
 if(WIN32 AND DEFINED OPENCV_PREFIX)
   foreach(_vc "vc16" "vc17")
@@ -169,6 +191,9 @@ if(WIN32 AND DEFINED OPENCV_PREFIX)
           COMMENT "Copying OpenCV DLL to output directory")
         add_custom_command(TARGET example_semantic_segmentation POST_BUILD
           COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:example_semantic_segmentation>"
+          COMMENT "Copying OpenCV DLL to output directory")
+        add_custom_command(TARGET benchmark POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:benchmark>"
           COMMENT "Copying OpenCV DLL to output directory")
       endforeach()
       break()
@@ -189,6 +214,9 @@ if(WIN32 AND DEFINED TENSORRT_ROOT)
         add_custom_command(TARGET example_semantic_segmentation POST_BUILD
           COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:example_semantic_segmentation>"
           COMMENT "Copying TensorRT DLL to output directory")
+        add_custom_command(TARGET benchmark POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:benchmark>"
+          COMMENT "Copying TensorRT DLL to output directory")
       endforeach()
     endif()
   endforeach()
@@ -196,7 +224,7 @@ endif()
 
 # Install
 install(DIRECTORY include/ DESTINATION include)
-install(TARGETS sam3_trt example_instance_segmentation example_semantic_segmentation
+install(TARGETS sam3_trt example_instance_segmentation example_semantic_segmentation benchmark
   RUNTIME DESTINATION bin
   LIBRARY DESTINATION lib
   ARCHIVE DESTINATION lib

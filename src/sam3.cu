@@ -1,5 +1,6 @@
 #include "segment_anything_3/sam3.cuh"
 
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -46,20 +47,18 @@ SAM3::~SAM3() {
 }
 
 void SAM3::ensure_opencv_buffers_(int height, int width) {
-  if (!input_image_.empty() && input_image_.rows == height &&
-      input_image_.cols == width) {
+  if (host_input_ && input_width_ == width && input_height_ == height)
     return;
-  }
   unpin_opencv_matrices_();
   pin_opencv_matrices_(height, width);
 }
 
 void SAM3::unpin_opencv_matrices_() {
-  if (input_image_.empty())
+  if (!host_input_)
     return;
-  cuda_check(cudaHostUnregister(input_image_.data),
-             "unregistering pinned input Mat");
-  input_image_.release();
+  cuda_check(cudaFreeHost(host_input_), "cudaFreeHost pinned input");
+  host_input_ = nullptr;
+  input_width_ = input_height_ = 0;
   if (!is_zerocopy_ && opencv_input_) {
     cuda_check(cudaFree(opencv_input_), "freeing dGPU opencv input");
     opencv_input_ = nullptr;
@@ -68,18 +67,19 @@ void SAM3::unpin_opencv_matrices_() {
 }
 
 void SAM3::pin_opencv_matrices_(int height, int width) {
-  input_image_ = cv::Mat(height, width, CV_8UC3);
-  opencv_inbytes_ = input_image_.total() * input_image_.elemSize();
-  cuda_check(cudaHostRegister(input_image_.data, opencv_inbytes_,
-                              cudaHostRegisterDefault),
-             " pinning opencv input Mat on host");
+  input_width_ = width;
+  input_height_ = height;
+  opencv_inbytes_ = static_cast<size_t>(height) * static_cast<size_t>(width) * 3u;
+  const unsigned int flags =
+      is_zerocopy_ ? cudaHostAllocMapped : cudaHostAllocDefault;
+  cuda_check(cudaHostAlloc(reinterpret_cast<void **>(&host_input_), opencv_inbytes_, flags),
+             "cudaHostAlloc pinned input");
   if (is_zerocopy_) {
-    cuda_check(cudaHostGetDevicePointer(&input_ptr_, input_image_.data, 0),
-               " getting GPU pointer for input Mat");
+    cuda_check(cudaHostGetDevicePointer(reinterpret_cast<void **>(&input_ptr_), host_input_, 0),
+               "getting device pointer for zerocopy input");
   } else {
     cuda_check(cudaMalloc(&opencv_input_, opencv_inbytes_),
-               " allocating opencv input memory on a dGPU system");
-    cudaMemset(opencv_input_, 0, opencv_inbytes_);
+               "allocating dGPU input buffer");
   }
 }
 
@@ -91,24 +91,24 @@ SAM3::instance_segmentation(const cv::Mat &input_image) {
     return empty;
   }
   ensure_opencv_buffers_(input_image.rows, input_image.cols);
-  if (!input_image_.isContinuous()) {
-    std::cout << "input_image_ is not continuous" << std::endl;
-    return empty;
+  if (input_image.isContinuous())
+    std::memcpy(host_input_, input_image.data, opencv_inbytes_);
+  else {
+    for (int y = 0; y < input_image.rows; ++y)
+      std::memcpy(host_input_ + static_cast<size_t>(y) * input_image.cols * 3,
+                  input_image.ptr(y), static_cast<size_t>(input_image.cols) * 3);
   }
-
-  input_image.copyTo(input_image_);
   gsize_.x = (sam3_input_w_ + bsize_.x - 1) / (THREAD_COARSENING_FACTOR * bsize_.x);
   gsize_.y = (sam3_input_h_ + bsize_.y - 1) / (THREAD_COARSENING_FACTOR * bsize_.y);
   if (!is_zerocopy_) {
-    cuda_check(cudaMemcpyAsync(opencv_input_, input_image_.data,
-                               opencv_inbytes_, cudaMemcpyHostToDevice,
-                               sam3_stream_),
-               " async memcpy of opencv image");
+    cuda_check(cudaMemcpyAsync(opencv_input_, host_input_, opencv_inbytes_,
+                               cudaMemcpyHostToDevice, sam3_stream_),
+               "async memcpy input to device");
     input_ptr_ = static_cast<uint8_t *>(opencv_input_);
   }
   preprocess<<<gsize_, bsize_, 0, sam3_stream_>>>(
-      input_ptr_, static_cast<float *>(input_gpu_[0]), input_image_.cols,
-      input_image_.rows, input_image_.channels(), sam3_input_w_, sam3_input_h_);
+      input_ptr_, static_cast<float *>(input_gpu_[0]), input_image.cols,
+      input_image.rows, 3, sam3_input_w_, sam3_input_h_);
   trt_ctx_->enqueueV3(sam3_stream_);
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync after enqueue");
 
@@ -160,29 +160,29 @@ cv::Mat SAM3::semantic_segmentation(const cv::Mat &input_image) {
     return empty;
   }
   ensure_opencv_buffers_(input_image.rows, input_image.cols);
-  if (!input_image_.isContinuous()) {
-    std::cout << "input_image_ is not continuous" << std::endl;
-    return empty;
+  if (input_image.isContinuous())
+    std::memcpy(host_input_, input_image.data, opencv_inbytes_);
+  else {
+    for (int y = 0; y < input_image.rows; ++y)
+      std::memcpy(host_input_ + static_cast<size_t>(y) * input_image.cols * 3,
+                  input_image.ptr(y), static_cast<size_t>(input_image.cols) * 3);
   }
-
-  input_image.copyTo(input_image_);
   gsize_.x = (sam3_input_w_ + bsize_.x - 1) / (THREAD_COARSENING_FACTOR * bsize_.x);
   gsize_.y = (sam3_input_h_ + bsize_.y - 1) / (THREAD_COARSENING_FACTOR * bsize_.y);
   if (!is_zerocopy_) {
-    cuda_check(cudaMemcpyAsync(opencv_input_, input_image_.data,
-                               opencv_inbytes_, cudaMemcpyHostToDevice,
-                               sam3_stream_),
-               " async memcpy of opencv image");
+    cuda_check(cudaMemcpyAsync(opencv_input_, host_input_, opencv_inbytes_,
+                               cudaMemcpyHostToDevice, sam3_stream_),
+               "async memcpy input to device");
     input_ptr_ = static_cast<uint8_t *>(opencv_input_);
   }
   preprocess<<<gsize_, bsize_, 0, sam3_stream_>>>(
-      input_ptr_, static_cast<float *>(input_gpu_[0]), input_image_.cols,
-      input_image_.rows, input_image_.channels(), sam3_input_w_, sam3_input_h_);
+      input_ptr_, static_cast<float *>(input_gpu_[0]), input_image.cols,
+      input_image.rows, 3, sam3_input_w_, sam3_input_h_);
   trt_ctx_->enqueueV3(sam3_stream_);
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync after enqueue");
 
-  const int W = input_image_.cols;
-  const int H = input_image_.rows;
+  const int W = input_image.cols;
+  const int H = input_image.rows;
   const size_t out_bytes = static_cast<size_t>(W) * static_cast<size_t>(H);
 
   uint8_t *semantic_gpu = nullptr;
