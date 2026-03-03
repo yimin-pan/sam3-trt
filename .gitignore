@@ -1,0 +1,73 @@
+# Build
+build/
+out/
+cmake-build-*/
+*.dir/
+*.user
+*.suo
+*.sln.docstates
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+*.cmake
+!CMakeLists.txt
+
+# Compiled objects and binaries
+*.o
+*.obj
+*.lo
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+*.app
+
+# CUDA
+*.i
+*.ii
+*.gpu
+*.ptx
+*.cubin
+*.fatbin
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Debug / profiling
+*.pdb
+*.ilk
+*.exp
+core
+core.*
+
+# Dependencies
+vendor/
+third_party/build/
+opencv/
+TensorRT-*/
+
+# Generated / local config
+*.plan
+*.engine
+*.onnx
+.env
+.env.local
+
+# ONNX and TensorRT
+onnx_tensorrt/
