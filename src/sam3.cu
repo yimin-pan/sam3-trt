@@ -1,4 +1,4 @@
-#include "segment_anything_3/sam3.cuh"
+#include "sam3.cuh"
 
 #include <cstring>
 #include <iostream>

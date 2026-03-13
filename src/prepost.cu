@@ -1,4 +1,4 @@
-#include "segment_anything_3/prepost.cuh"
+#include "prepost.cuh"
 
 __device__ float sigmoidf(float x) { return 1.0f / (1.0f + expf(-x)); }
 

@@ -4,13 +4,13 @@
 #include <sstream>
 
 #if defined(_WIN32) || defined(_WIN64)
-#  if defined(SAM3_TRT_EXPORTS)
-#    define SAM3_API __declspec(dllexport)
-#  else
-#    define SAM3_API __declspec(dllimport)
-#  endif
+#if defined(SAM3_TRT_EXPORTS)
+#define SAM3_API __declspec(dllexport)
 #else
-#  define SAM3_API
+#define SAM3_API __declspec(dllimport)
+#endif
+#else
+#define SAM3_API
 #endif
 
 #include <filesystem>
@@ -61,8 +61,8 @@ inline TRTLogger trt_logger{};
 
 class SAM3_API SAM3 {
 public:
-
-  SAM3(const std::string &engine_path, float score_threshold = 0.5f, float mask_threshold = 0.5f);
+  SAM3(const std::string &engine_path, float score_threshold = 0.5f,
+       float mask_threshold = 0.5f);
   ~SAM3();
   cv::Mat instance_segmentation(const cv::Mat &input);
   cv::Mat semantic_segmentation(const cv::Mat &input);
@@ -83,10 +83,12 @@ private:
   size_t sam3_input_w_, sam3_input_h_, opencv_inbytes_;
 
   std::vector<void *> io_host_buffers_, input_gpu_, output_gpu_;
-  uint8_t *host_input_{nullptr};  // Pinned host buffer (zerocopy: mapped; dGPU: pinned for H2D)
+  uint8_t *host_input_{
+      nullptr}; // Pinned host buffer (zerocopy: mapped; dGPU: pinned for H2D)
   int input_width_{0}, input_height_{0};
-  uint8_t *input_ptr_{nullptr};   // Device view: zerocopy = host_input_; dGPU = opencv_input_
-  void *opencv_input_{nullptr};   // Device buffer on dGPU only
+  uint8_t *input_ptr_{
+      nullptr}; // Device view: zerocopy = host_input_; dGPU = opencv_input_
+  void *opencv_input_{nullptr}; // Device buffer on dGPU only
 
   const std::string engine_path_;
   std::unique_ptr<nvinfer1::IRuntime> trt_runtime_;

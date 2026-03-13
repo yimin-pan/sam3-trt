@@ -101,7 +101,7 @@ python scripts/onnx_export.py --prompt "cat" --onnx_save_path onnx_tensorrt/sam3
 
 ## 2. Build TensorRT engine
 
-**Linux / macOS** (backslash line continuation):
+**Linux** (backslash line continuation):
 ```bash
 trtexec --onnx=onnx_tensorrt/sam3.onnx \
         --saveEngine=onnx_tensorrt/sam3_fp16.plan \
@@ -123,16 +123,16 @@ After completing [C++ setup](#c-setup) and [generating a TensorRT engine](#gener
 ## Build
 
 
-**Linux / macOS:**
+**Linux**
 ```bash
-mkdir -p build_cpp && cd build_cpp
-cmake ..
-cmake --build . -j --config Release
+cd build_cpp
+cmake .. -DCMAKE_BUILD_TYPE=Release
+cmake --build . --config Release -j
 ```
 
 ## Run
 
-Executables are written into `build/` on Linux/macOS, and into `build/Release/` or `build/Debug/` on Windows. From that directory:
+Executables are written into `build_cpp/` on Linux, and into `build_cpp/Release/` on Windows. From that directory:
 
 | Executable | Description |
 |------------|-------------|
@@ -145,9 +145,9 @@ Executables are written into `build/` on Linux/macOS, and into `build/Release/` 
 - `image_path` — Input image (e.g. JPEG or PNG).
 - `sam3_trt_path` — (Optional) Path to the TensorRT engine (`.plan`). If omitted, the app may use a built-in default path; pass the engine you built (e.g. `onnx_tensorrt/sam3_fp16.plan`) for correct results.
 
-**Examples (Linux/macOS):**
+**Linux:**
 ```bash
-cd build
+cd build_cpp
 ./example_instance_segmentation ../assets/cats.png ../onnx_tensorrt/sam3_fp16.plan
 ./example_semantic_segmentation ../assets/cats.png ../onnx_tensorrt/sam3_fp16.plan
 ./benchmark ../assets/cats.png ../onnx_tensorrt/sam3_fp16.plan

@@ -6,38 +6,31 @@
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgcodecs.hpp>
 
-#include "segment_anything_3/sam3.cuh"
-
-namespace {
-
-void print_usage(const char *prog) {
-  std::cerr << "Usage: " << prog << " <image_path> [sam3_trt_path]\n"
-            << "  image_path     Path to input image (required).\n"
-            << "  sam3_trt_path  Path to SAM3 TensorRT plan file (optional).\n"
-            << "                 Default: onnx_tensorrt/sam3_fp16.plan\n";
-}
-
-} // namespace
+#include "sam3.cuh"
+#include "utils.h"
 
 int main(int argc, char **argv) {
   if (argc < 2) {
-    print_usage(argv[0]);
+    segment_anything_3::print_usage(argv[0]);
     return 1;
   }
 
+  // Load image
   const std::string image_path(argv[1]);
-  std::string sam3_trt_path = "onnx_tensorrt/sam3_fp16.plan";
-  if (argc >= 3)
-    sam3_trt_path = std::string(argv[2]);
-
   cv::Mat image = cv::imread(image_path);
   if (image.empty()) {
     std::cerr << "Failed to load image: " << image_path << std::endl;
     return 1;
   }
 
-  std::cout << "Loading engine: " << sam3_trt_path << std::endl;
+  // Load engine
+  std::string sam3_trt_path = SAM3_DEFAULT_PLAN_PATH;
+  if (argc >= 3)
+    sam3_trt_path = std::string(argv[2]);
   SAM3 sam3(sam3_trt_path);
+  std::cout << "Engine loaded:" << sam3_trt_path << std::endl;
+
+  // Run inference
   cv::Mat semantic_vis = sam3.semantic_segmentation(image);
 
   // Overlay mask with image

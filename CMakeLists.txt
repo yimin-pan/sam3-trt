@@ -1,15 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 project(segment_anything_3 LANGUAGES C CXX CUDA)
 
-# Release by default (single-config: Makefiles/Ninja; multi-config: Visual Studio)
-if(NOT CMAKE_BUILD_TYPE)
-  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
-endif()
-if(CMAKE_CONFIGURATION_TYPES)
-  set(CMAKE_CONFIGURATION_TYPES "Release;Debug;MinSizeRel;RelWithDebInfo" CACHE STRING "Configurations" FORCE)
-  message(STATUS "Multi-config generator: build Release with: cmake --build . --config Release -j")
-endif()
-
 # Standards
 cmake_policy(SET CMP0104 NEW)
 set(CMAKE_CXX_STANDARD 17)
@@ -19,6 +10,9 @@ set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 
 # CUDA SMs: Jetson Orin: 87, Most 50 series: 120
 set(CMAKE_CUDA_ARCHITECTURES "87;120")
+
+# Default TensorRT plan path 
+set(SAM3_DEFAULT_PLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/onnx_tensorrt/sam3_fp16.plan")
 
 # Dependencies
 # Windows: prebuilt opencv/ at project root
@@ -95,10 +89,7 @@ if(WIN32)
   target_compile_definitions(sam3_trt PRIVATE SAM3_TRT_EXPORTS)
   target_link_options(sam3_trt PRIVATE "/IMPLIB:$<TARGET_LINKER_FILE:sam3_trt>")
 endif()
-target_include_directories(sam3_trt PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/include
-  ${CMAKE_CURRENT_SOURCE_DIR}/include/segment_anything_3
-)
+target_include_directories(sam3_trt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(sam3_trt SYSTEM PRIVATE
   ${OpenCV_INCLUDE_DIRS}
   ${TENSORRT_INCLUDE_DIR}
@@ -119,10 +110,8 @@ set_target_properties(example_instance_segmentation PROPERTIES
   WIN32_EXECUTABLE FALSE
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
 )
-target_include_directories(example_instance_segmentation PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/include
-  ${CMAKE_CURRENT_SOURCE_DIR}/include/segment_anything_3
-)
+target_include_directories(example_instance_segmentation PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_definitions(example_instance_segmentation PRIVATE SAM3_DEFAULT_PLAN_PATH=\"${SAM3_DEFAULT_PLAN_PATH}\")
 target_include_directories(example_instance_segmentation SYSTEM PRIVATE
   ${OpenCV_INCLUDE_DIRS}
   ${TENSORRT_INCLUDE_DIR}
@@ -141,10 +130,8 @@ set_target_properties(example_semantic_segmentation PROPERTIES
   WIN32_EXECUTABLE FALSE
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
 )
-target_include_directories(example_semantic_segmentation PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/include
-  ${CMAKE_CURRENT_SOURCE_DIR}/include/segment_anything_3
-)
+target_include_directories(example_semantic_segmentation PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_definitions(example_semantic_segmentation PRIVATE SAM3_DEFAULT_PLAN_PATH=\"${SAM3_DEFAULT_PLAN_PATH}\")
 target_include_directories(example_semantic_segmentation SYSTEM PRIVATE
   ${OpenCV_INCLUDE_DIRS}
   ${TENSORRT_INCLUDE_DIR}
@@ -163,10 +150,8 @@ set_target_properties(benchmark PROPERTIES
   WIN32_EXECUTABLE FALSE
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
 )
-target_include_directories(benchmark PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/include
-  ${CMAKE_CURRENT_SOURCE_DIR}/include/segment_anything_3
-)
+target_include_directories(benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_definitions(benchmark PRIVATE SAM3_DEFAULT_PLAN_PATH=\"${SAM3_DEFAULT_PLAN_PATH}\")
 target_include_directories(benchmark SYSTEM PRIVATE
   ${OpenCV_INCLUDE_DIRS}
   ${TENSORRT_INCLUDE_DIR}
@@ -179,8 +164,8 @@ if(MSVC)
   target_link_options(benchmark PRIVATE /SUBSYSTEM:CONSOLE)
 endif()
 
-# On Windows with prebuilt OpenCV, copy all opencv_world*.dll next to the exe
-if(WIN32 AND DEFINED OPENCV_PREFIX)
+# On Windows copy OpenCV and TensorRT DLLs next to the exe
+if(WIN32)
   foreach(_vc "vc16" "vc17")
     set(OPENCV_BIN "${OPENCV_PREFIX}/build/x64/${_vc}/bin")
     if(EXISTS "${OPENCV_BIN}")
@@ -199,10 +184,7 @@ if(WIN32 AND DEFINED OPENCV_PREFIX)
       break()
     endif()
   endforeach()
-endif()
 
-# On Windows, copy TensorRT DLLs next to the exe
-if(WIN32 AND DEFINED TENSORRT_ROOT)
   set(_trt_dll_dirs "${TENSORRT_ROOT}/lib" "${TENSORRT_ROOT}/bin")
   foreach(_trt_dll_dir ${_trt_dll_dirs})
     if(EXISTS "${_trt_dll_dir}")
@@ -223,7 +205,7 @@ if(WIN32 AND DEFINED TENSORRT_ROOT)
 endif()
 
 # Install
-install(DIRECTORY include/ DESTINATION include)
+install(FILES include/utils.h include/sam3.cuh include/prepost.cuh DESTINATION include)
 install(TARGETS sam3_trt example_instance_segmentation example_semantic_segmentation benchmark
   RUNTIME DESTINATION bin
   LIBRARY DESTINATION lib
