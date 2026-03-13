@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sam3-tensorrt"
+version = "0.1.0"
+description = "Segment Anything 3 (SAM 3) — TensorRT inference and ONNX export"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "torch",
+    "torchvision",
+    "onnx",
+    "transformers",
+]

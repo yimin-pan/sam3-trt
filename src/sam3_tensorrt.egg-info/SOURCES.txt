@@ -1,0 +1,8 @@
+LICENSE
+README.md
+pyproject.toml
+src/sam3_tensorrt.egg-info/PKG-INFO
+src/sam3_tensorrt.egg-info/SOURCES.txt
+src/sam3_tensorrt.egg-info/dependency_links.txt
+src/sam3_tensorrt.egg-info/requires.txt
+src/sam3_tensorrt.egg-info/top_level.txt
