@@ -58,6 +58,7 @@ core
 core.*
 
 # Dependencies
+src/sam3_tensorrt.egg-info/
 vendor/
 third_party/build/
 opencv/

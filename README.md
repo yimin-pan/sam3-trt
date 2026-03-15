@@ -121,9 +121,6 @@ Adjust `TensorRT-10.15.1.29` to your TensorRT folder name if version is differen
 After completing [C++ setup](#c-setup) and [generating a TensorRT engine](#generate-inference-plan), build the project from the repo root.
 
 ## Build
-
-
-**Linux**
 ```bash
 cd build_cpp
 cmake .. -DCMAKE_BUILD_TYPE=Release
@@ -132,7 +129,7 @@ cmake --build . --config Release -j
 
 ## Run
 
-Executables are written into `build_cpp/` on Linux, and into `build_cpp/Release/` on Windows. From that directory:
+Executables are written into `build_cpp/` on Linux, and into `build_cpp/Release/` on Windows. From that directory you can run with **no arguments** to use the built-in defaults (image: `assets/cats.png`, engine: `onnx_tensorrt/sam3_fp16.plan`).
 
 | Executable | Description |
 |------------|-------------|
@@ -140,22 +137,24 @@ Executables are written into `build_cpp/` on Linux, and into `build_cpp/Release/
 | `example_semantic_segmentation` | Semantic segmentation (one mask per class) |
 | `benchmark` | Benchmark inference (no visualization) |
 
-**Usage:** `<executable> <image_path> [sam3_trt_path]`
+**Usage:** `<executable> [image_path] [sam3_trt_path]`
 
-- `image_path` — Input image (e.g. JPEG or PNG).
-- `sam3_trt_path` — (Optional) Path to the TensorRT engine (`.plan`). If omitted, the app may use a built-in default path; pass the engine you built (e.g. `onnx_tensorrt/sam3_fp16.plan`) for correct results.
+- `image_path` — (Optional) Input image. Default: `assets/cats.png` (relative to repo root).
+- `sam3_trt_path` — (Optional) Path to the TensorRT engine (`.plan`). Default: `onnx_tensorrt/sam3_fp16.plan`.
 
 **Linux:**
 ```bash
 cd build_cpp
-./example_instance_segmentation ../assets/cats.png ../onnx_tensorrt/sam3_fp16.plan
-./example_semantic_segmentation ../assets/cats.png ../onnx_tensorrt/sam3_fp16.plan
-./benchmark ../assets/cats.png ../onnx_tensorrt/sam3_fp16.plan
+./example_instance_segmentation
+./example_semantic_segmentation
+./benchmark
 ```
 
-**Windows:** run from `build\Release\` (or `build\Debug\` for a Debug build):
+**Windows:** run from `build_cpp\Release\` (or `build_cpp\Debug\` if built with Debug):
 ```powershell
-.\example_instance_segmentation.exe ..\assets\cats.png ..\onnx_tensorrt\sam3_fp16.plan
+.\example_instance_segmentation.exe
+.\example_semantic_segmentation.exe
+.\benchmark.exe
 ```
 
 ---

@@ -11,8 +11,9 @@ set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 # CUDA SMs: Jetson Orin: 87, Most 50 series: 120
 set(CMAKE_CUDA_ARCHITECTURES "87;120")
 
-# Default TensorRT plan path 
+# Default TensorRT plan path and default image path
 set(SAM3_DEFAULT_PLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/onnx_tensorrt/sam3_fp16.plan")
+set(DEFAULT_IMAGE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/cats.png")
 
 # Dependencies
 # Windows: prebuilt opencv/ at project root
@@ -111,7 +112,7 @@ set_target_properties(example_instance_segmentation PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
 )
 target_include_directories(example_instance_segmentation PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_compile_definitions(example_instance_segmentation PRIVATE SAM3_DEFAULT_PLAN_PATH=\"${SAM3_DEFAULT_PLAN_PATH}\")
+target_compile_definitions(example_instance_segmentation PRIVATE SAM3_DEFAULT_PLAN_PATH=\"${SAM3_DEFAULT_PLAN_PATH}\" DEFAULT_IMAGE_PATH=\"${DEFAULT_IMAGE_PATH}\")
 target_include_directories(example_instance_segmentation SYSTEM PRIVATE
   ${OpenCV_INCLUDE_DIRS}
   ${TENSORRT_INCLUDE_DIR}
@@ -131,7 +132,7 @@ set_target_properties(example_semantic_segmentation PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
 )
 target_include_directories(example_semantic_segmentation PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_compile_definitions(example_semantic_segmentation PRIVATE SAM3_DEFAULT_PLAN_PATH=\"${SAM3_DEFAULT_PLAN_PATH}\")
+target_compile_definitions(example_semantic_segmentation PRIVATE SAM3_DEFAULT_PLAN_PATH=\"${SAM3_DEFAULT_PLAN_PATH}\" DEFAULT_IMAGE_PATH=\"${DEFAULT_IMAGE_PATH}\")
 target_include_directories(example_semantic_segmentation SYSTEM PRIVATE
   ${OpenCV_INCLUDE_DIRS}
   ${TENSORRT_INCLUDE_DIR}
@@ -151,7 +152,7 @@ set_target_properties(benchmark PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
 )
 target_include_directories(benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_compile_definitions(benchmark PRIVATE SAM3_DEFAULT_PLAN_PATH=\"${SAM3_DEFAULT_PLAN_PATH}\")
+target_compile_definitions(benchmark PRIVATE SAM3_DEFAULT_PLAN_PATH=\"${SAM3_DEFAULT_PLAN_PATH}\" DEFAULT_IMAGE_PATH=\"${DEFAULT_IMAGE_PATH}\")
 target_include_directories(benchmark SYSTEM PRIVATE
   ${OpenCV_INCLUDE_DIRS}
   ${TENSORRT_INCLUDE_DIR}

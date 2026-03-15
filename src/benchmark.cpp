@@ -57,24 +57,23 @@ void print_stats(const char *label, const Stats &s) {
 } // namespace
 
 int main(int argc, char **argv) {
-  if (argc < 2) {
-    segment_anything_3::print_usage(argv[0]);
-    return 1;
-  }
+  const std::string image_path =
+      (argc >= 2) ? std::string(argv[1]) : DEFAULT_IMAGE_PATH;
+  std::string sam3_trt_path =
+      (argc >= 3) ? std::string(argv[2]) : SAM3_DEFAULT_PLAN_PATH;
 
   // load image
-  const std::string image_path(argv[1]);
+  std::cout << "Loading image: " << image_path << std::endl;
   cv::Mat image = cv::imread(image_path);
   if (image.empty()) {
     std::cerr << "Failed to load image: " << image_path << std::endl;
+    segment_anything_3::print_usage(argv[0]);
     return 1;
   }
   std::cout << "Image: " << image.cols << "x" << image.rows << std::endl;
 
   // load engine
-  std::string sam3_trt_path = SAM3_DEFAULT_PLAN_PATH;
-  if (argc >= 3)
-    sam3_trt_path = std::string(argv[2]);
+  std::cout << "Loading engine: " << sam3_trt_path << std::endl;
   SAM3 sam3(sam3_trt_path);
   std::cout << "Engine loaded:" << sam3_trt_path << std::endl;
 

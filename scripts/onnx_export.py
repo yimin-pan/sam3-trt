@@ -29,10 +29,22 @@ class Sam3ONNXWrapper(torch.nn.Module):
         )
 
 
-def main(args, device="cpu"):
+def parse_args():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--device", type=str, default="cpu")
+    parser.add_argument("--prompt", type=str, default="cat")
+    parser.add_argument(
+        "--onnx_save_path",
+        type=str,
+        default="onnx_tensorrt/sam3.onnx",
+    )
+    return parser.parse_args()
+
+if __name__ == "__main__":
+    args = parse_args()
     os.makedirs(os.path.dirname(args.onnx_save_path) or ".", exist_ok=True)
 
-    model = Sam3Model.from_pretrained("facebook/sam3").to(device)
+    model = Sam3Model.from_pretrained("facebook/sam3").to(args.device)
     processor = Sam3Processor.from_pretrained("facebook/sam3")
     model.eval()
 
@@ -43,12 +55,12 @@ def main(args, device="cpu"):
     os.makedirs("assets", exist_ok=True)
     image.save("assets/example.png")
     
-    inputs = processor(images=image, text=args.prompt, return_tensors="pt").to(device)
+    inputs = processor(images=image, text=args.prompt, return_tensors="pt").to(args.device)
     pixel_values = inputs["pixel_values"]
     input_ids = inputs["input_ids"]
     attention_mask = inputs["attention_mask"]
 
-    wrapper = Sam3ONNXWrapper(model, input_ids, attention_mask).to(device).eval()
+    wrapper = Sam3ONNXWrapper(model, input_ids, attention_mask).to(args.device).eval()
     torch.onnx.export(
         wrapper,
         (pixel_values,),
@@ -59,15 +71,3 @@ def main(args, device="cpu"):
         opset_version=17,
     )
     print(f"Exported ONNX model to {args.onnx_save_path}")
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--prompt", type=str, default="cat")
-    parser.add_argument(
-        "--onnx_save_path",
-        type=str,
-        default="onnx_tensorrt/sam3.onnx",
-    )
-    args = parser.parse_args()
-    main(args)
