@@ -122,14 +122,14 @@ After completing [C++ setup](#c-setup) and [generating a TensorRT engine](#gener
 
 ## Build
 ```bash
-cd build_cpp
+mkdir build && cd build
 cmake .. -DCMAKE_BUILD_TYPE=Release
 cmake --build . --config Release -j
 ```
 
 ## Run
 
-Executables are written into `build_cpp/` on Linux, and into `build_cpp/Release/` on Windows. From that directory you can run with **no arguments** to use the built-in defaults (image: `assets/cats.png`, engine: `onnx_tensorrt/sam3_fp16.plan`).
+Executables are written into `build/` on Linux, and into `build/Release/` on Windows. From that directory you can run with **no arguments** to use the built-in defaults (image: `assets/cats.png`, engine: `onnx_tensorrt/sam3_fp16.plan`).
 
 | Executable | Description |
 |------------|-------------|
@@ -144,14 +144,16 @@ Executables are written into `build_cpp/` on Linux, and into `build_cpp/Release/
 
 **Linux:**
 ```bash
-cd build_cpp
+cd build
 ./example_instance_segmentation
 ./example_semantic_segmentation
 ./benchmark
 ```
 
-**Windows:** run from `build_cpp\Release\` (or `build_cpp\Debug\` if built with Debug):
+**Windows:**:
 ```powershell
+# build\Release\ or build\Debug\
+cd build\Release\ 
 .\example_instance_segmentation.exe
 .\example_semantic_segmentation.exe
 .\benchmark.exe

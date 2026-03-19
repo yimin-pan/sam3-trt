@@ -1,9 +1,9 @@
 import os
+
+import cv2
 import argparse
 import torch
 from transformers.models.sam3 import Sam3Processor, Sam3Model
-from PIL import Image
-import requests
 
 
 class Sam3ONNXWrapper(torch.nn.Module):
@@ -40,6 +40,7 @@ def parse_args():
     )
     return parser.parse_args()
 
+
 if __name__ == "__main__":
     args = parse_args()
     os.makedirs(os.path.dirname(args.onnx_save_path) or ".", exist_ok=True)
@@ -48,14 +49,12 @@ if __name__ == "__main__":
     processor = Sam3Processor.from_pretrained("facebook/sam3")
     model.eval()
 
-    image_url = "http://images.cocodataset.org/val2017/000000077595.jpg"
-    image = Image.open(requests.get(image_url, stream=True).raw).convert("RGB")
-    
-    # save image in assets/example.png
-    os.makedirs("assets", exist_ok=True)
-    image.save("assets/example.png")
-    
-    inputs = processor(images=image, text=args.prompt, return_tensors="pt").to(args.device)
+    image_path = "assets/example.png"
+    image = cv2.imread(image_path)
+
+    inputs = processor(images=image, text=args.prompt, return_tensors="pt").to(
+        args.device
+    )
     pixel_values = inputs["pixel_values"]
     input_ids = inputs["input_ids"]
     attention_mask = inputs["attention_mask"]

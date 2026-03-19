@@ -9,7 +9,6 @@ description = "Segment Anything 3 (SAM 3) — TensorRT inference and ONNX export
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "requests",
     "torch",
     "torchvision",
     "onnx",

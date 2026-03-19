@@ -1,6 +1,5 @@
 # Build
 build/
-build_cpp/
 out/
 cmake-build-*/
 *.dir/
