@@ -71,4 +71,6 @@ TensorRT-*/
 .env.local
 
 # ONNX and TensorRT
-onnx_tensorrt/
+sam3/onnx/
+sam3/prompts/
+sam3/trt/
