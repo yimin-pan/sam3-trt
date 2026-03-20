@@ -1,6 +1,6 @@
 # Segment Anything 3 (SAM 3) — TensorRT Inference
 
-C++ inference for **SAM 3** using **TensorRT**. Builds a shared library and an executable that runs instance segmentation on a single image.
+C++ inference for **SAM 3** using **TensorRT**. Builds a shared library and executables for instance / semantic segmentation on a single image. The TensorRT engine is built **once**; **text prompts** are supplied at runtime via small `.txt` files (token IDs and attention mask) generated in Python.
 
 ---
 
@@ -27,7 +27,7 @@ Open a new terminal. For current session only: `set HF_TOKEN=your_huggingface_to
 
 # Dependencies
 
-Setup is split into **Python** (ONNX export) and **C++** (building and running TensorRT inference).
+Setup is split into **Python** (ONNX export and prompt files) and **C++** (building and running TensorRT inference).
 
 
 ## Python setup
@@ -86,39 +86,59 @@ Install the three components and place them in the project root as below.
 
 ---
 
-# Generate Inference Plan
+# ONNX and TensorRT engine (one-time)
 
-You need a **TensorRT engine** (`.plan`) before running the C++ app. Do this once per prompt (or when you change the prompt).
+Export ONNX and build the `.plan` file **once** (or when you change the model / graph). You do **not** repeat this when switching text prompts.
 
 ## 1. Export ONNX
 
-Use a Python environment with the [project dependencies](#python-setup) installed (e.g. after `pip install -e .`, or with `conda activate sam3` if you use the optional Conda env).
+Use a Python environment with the [project dependencies](#python-setup) installed (e.g. after `pip install .`, or with `conda activate sam3` if you use the optional Conda env).
+
+From the **repository root**:
 
 ```bash
-mkdir -p onnx_tensorrt
-python scripts/onnx_export.py --prompt "cat" --onnx_save_path onnx_tensorrt/sam3.onnx
+python scripts/sam3_onnx_export.py
 ```
+
+This writes **`sam3/onnx/sam3.onnx`** by default. The `--prompt` flag only affects the **dummy example** used during ONNX tracing; runtime prompts come from the `.txt` files below.
+
+`sam3_onnx_export.py` can also write a matching prompt file under `sam3/prompts/` for that tracing prompt. For **additional prompts** without re-exporting ONNX, use the next step.
 
 ## 2. Build TensorRT engine
 
-**Linux** (backslash line continuation):
+**Linux:**
 ```bash
-trtexec --onnx=onnx_tensorrt/sam3.onnx \
-        --saveEngine=onnx_tensorrt/sam3_fp16.plan \
+trtexec --onnx=sam3/onnx/sam3.onnx \
+        --saveEngine=sam3/trt/sam3_fp16.plan \
         --fp16 --verbose
 ```
 
-**Windows**:
-```powershell
-.\TensorRT-10.15.1.29\bin\trtexec.exe --onnx=onnx_tensorrt/sam3.onnx --saveEngine=onnx_tensorrt/sam3_fp16.plan --fp16 --verbose
+**Windows:**
+
+Replace `trtexec` with your actual TRT executable, e.g. `.\TensorRT-10.15.1.29\bin\trtexec.exe`.
+
+---
+
+# Regenerate prompt embeddings
+
+At inference time the network expects **`input_ids`** and **`attention_mask`** (same layout as Hugging Face `Sam3Processor`). For each wording you want at runtime, generate a **two-line** text file:
+
+- **Line 1:** space-separated `input_ids` (from the processor; typically `int64`)
+- **Line 2:** space-separated `attention_mask`
+
+Files are stored under **`sam3/prompts/`** by default, named **`<prompt>.txt`** (the stem is the short prompt label, e.g. `cat` → `sam3/prompts/cat.txt`).
+
+From the **repository root**:
+
+```bash
+python scripts/sam3_generate_text_prompt.py --prompt "cat"
 ```
-Adjust `TensorRT-10.15.1.29` to your TensorRT folder name if version is different.
 
 ---
 
 # Build and run (C++ examples)
 
-After completing [C++ setup](#c-setup) and [generating a TensorRT engine](#generate-inference-plan), build the project from the repo root.
+After completing [C++ setup](#c-setup), [exporting ONNX and building the engine](#onnx-and-tensorrt-engine-one-time), and placing at least one prompt file under `sam3/prompts/`, build from the repo root.
 
 ## Build
 ```bash
@@ -129,7 +149,7 @@ cmake --build . --config Release -j
 
 ## Run
 
-Executables are written into `build/` on Linux, and into `build/Release/` on Windows. From that directory you can run with **no arguments** to use the built-in defaults (image: `assets/cats.png`, engine: `onnx_tensorrt/sam3_fp16.plan`).
+Executables are written into `build/` on Linux, and into `build/Release/` on Windows.
 
 | Executable | Description |
 |------------|-------------|
@@ -137,10 +157,13 @@ Executables are written into `build/` on Linux, and into `build/Release/` on Win
 | `example_semantic_segmentation` | Semantic segmentation (one mask per class) |
 | `benchmark` | Benchmark inference (no visualization) |
 
-**Usage:** `<executable> [image_path] [sam3_trt_path]`
+**Usage:** `<executable> [image_path] [sam3_trt_path] [prompt_txt_path]`
 
-- `image_path` — (Optional) Input image. Default: `assets/cats.png` (relative to repo root).
-- `sam3_trt_path` — (Optional) Path to the TensorRT engine (`.plan`). Default: `onnx_tensorrt/sam3_fp16.plan`.
+All arguments are optional; CMake bakes in absolute defaults to the **repository** at configure time:
+
+- **`image_path`** — Input image. Default: `assets/example.png`.
+- **`sam3_trt_path`** — TensorRT engine (`.plan`). Default: `sam3/trt/sam3_fp16.plan`.
+- **`prompt_txt_path`** — Prompt file from `sam3_generate_text_prompt.py` (two lines: `input_ids`, then `attention_mask`). Default: `sam3/prompts/cat.txt`.
 
 **Linux:**
 ```bash
@@ -150,10 +173,10 @@ cd build
 ./benchmark
 ```
 
-**Windows:**:
+**Windows:**
 ```powershell
 # build\Release\ or build\Debug\
-cd build\Release\ 
+cd build\Release\
 .\example_instance_segmentation.exe
 .\example_semantic_segmentation.exe
 .\benchmark.exe
@@ -177,4 +200,4 @@ TensorRT is built against specific CUDA (and cuDNN) versions. Using a mismatched
 
 # Acknowledgments
 
-This project is built on top of [SAM3-TensorRT](https://github.com/dataplayer12/SAM3-TensorRT). Many thanks to [dataplayer12](https://github.com/dataplayer12) and all contributors for the TensorRT engine workflow, C++/CUDA inference library, and ONNX export tooling for Meta AI’s Segment Anything 3 model. 
+This project is built on top of [SAM3-TensorRT](https://github.com/dataplayer12/SAM3-TensorRT). Many thanks to [dataplayer12](https://github.com/dataplayer12) and all contributors for the TensorRT engine workflow, C++/CUDA inference library, and ONNX export tooling for Meta AI’s Segment Anything 3 model.

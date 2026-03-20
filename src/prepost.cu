@@ -3,16 +3,15 @@
 __device__ float sigmoidf(float x) { return 1.0f / (1.0f + expf(-x)); }
 
 __global__ void preprocess(uint8_t *src, float *dst, int src_width,
-                                 int src_height, int src_channels,
-                                 int dst_width, int dst_height) {
+                                 int src_height, int src_channels) {
   int dstX = blockIdx.x * blockDim.x + threadIdx.x;
   int dstY = blockIdx.y * blockDim.y + threadIdx.y;
 
   int dst_min_x = dstX * THREAD_COARSENING_FACTOR;
   int dst_min_y = dstY * THREAD_COARSENING_FACTOR;
 
-  if (dst_min_x < dst_width && dst_min_y < dst_height) {
-    int dst_channel_stride = dst_width * dst_height;
+  if (dst_min_x < SAM3_INPUT_WIDTH && dst_min_y < SAM3_INPUT_HEIGHT) {
+    int dst_channel_stride = SAM3_INPUT_WIDTH * SAM3_INPUT_HEIGHT;
 
 #pragma unroll
     for (int ix = 0; ix < THREAD_COARSENING_FACTOR; ix++) {
@@ -21,20 +20,20 @@ __global__ void preprocess(uint8_t *src, float *dst, int src_width,
         int dst_loc_x = dstX * THREAD_COARSENING_FACTOR + ix;
         int dst_loc_y = dstY * THREAD_COARSENING_FACTOR + iy;
 
-        if (dst_loc_x >= dst_width || dst_loc_y >= dst_height)
+        if (dst_loc_x >= SAM3_INPUT_WIDTH || dst_loc_y >= SAM3_INPUT_HEIGHT)
           continue;
 
-        int src_loc_x = src_width * dst_loc_x / dst_width;
+        int src_loc_x = src_width * dst_loc_x / SAM3_INPUT_WIDTH;
         src_loc_x = min(src_loc_x, src_width - 1);
-        int src_loc_y = src_height * dst_loc_y / dst_height;
+        int src_loc_y = src_height * dst_loc_y / SAM3_INPUT_HEIGHT;
         src_loc_y = min(src_loc_y, src_height - 1);
 
-        int dst_loc = dst_loc_y * dst_width + dst_loc_x;
+        int dst_loc = dst_loc_y * SAM3_INPUT_WIDTH + dst_loc_x;
         int src_loc = (src_loc_y * src_width + src_loc_x) * src_channels;
 
-        float dr = (static_cast<float>(src[src_loc]) * SAM3_RESCALE_FACTOR - SAM3_IMG_MEAN) / SAM3_IMG_STD;
-        float dg = (static_cast<float>(src[src_loc + 1]) * SAM3_RESCALE_FACTOR - SAM3_IMG_MEAN) / SAM3_IMG_STD;
-        float db = (static_cast<float>(src[src_loc + 2]) * SAM3_RESCALE_FACTOR - SAM3_IMG_MEAN) / SAM3_IMG_STD;
+        float dr = (static_cast<float>(src[src_loc]) * SAM3_PIXEL_NORMALIZATION - SAM3_IMG_MEAN) / SAM3_IMG_STD;
+        float dg = (static_cast<float>(src[src_loc + 1]) * SAM3_PIXEL_NORMALIZATION - SAM3_IMG_MEAN) / SAM3_IMG_STD;
+        float db = (static_cast<float>(src[src_loc + 2]) * SAM3_PIXEL_NORMALIZATION - SAM3_IMG_MEAN) / SAM3_IMG_STD;
 
         dst[dst_loc] = dr;
         dst[dst_loc + dst_channel_stride] = dg;
@@ -91,6 +90,6 @@ postprocess_instance_segmentation(uint32_t *__restrict__ label_map,
     return;
 
   const int pixel_idx = y * mask_width + x;
-  const uint32_t label = static_cast<uint32_t>(mask_idx + 1);  // 1..SAM3_NUM_MASKS
+  const uint32_t label = static_cast<uint32_t>(mask_idx + 1);  // id range [1, SAM3_NUM_MASKS]
   atomicCAS(&label_map[pixel_idx], 0, label);
 }

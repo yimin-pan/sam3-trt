@@ -14,6 +14,8 @@ int main(int argc, char **argv) {
       (argc >= 2) ? std::string(argv[1]) : DEFAULT_IMAGE_PATH;
   std::string sam3_trt_path =
       (argc >= 3) ? std::string(argv[2]) : SAM3_DEFAULT_PLAN_PATH;
+  std::string sam3_prompt_path =
+      (argc >= 4) ? std::string(argv[3]) : SAM3_DEFAULT_PROMPT_PATH;
 
   // Load image
   std::cout << "Loading image: " << image_path << std::endl;
@@ -27,10 +29,13 @@ int main(int argc, char **argv) {
   // Load engine
   std::cout << "Loading engine: " << sam3_trt_path << std::endl;
   SAM3 sam3(sam3_trt_path);
-  std::cout << "Engine loaded:" << sam3_trt_path << std::endl;
+
+  // load prompt
+  std::cout << "Loading prompt: " << sam3_prompt_path << std::endl;
+  SAM3Prompt prompt(sam3_prompt_path);
 
   // Run inference
-  cv::Mat semantic_vis = sam3.semantic_segmentation(image);
+  cv::Mat semantic_vis = sam3.semantic_segmentation(image, prompt);
 
   // Overlay mask with image
   const float overlay_alpha = 0.45f;
@@ -54,5 +59,4 @@ int main(int argc, char **argv) {
 
   cv::imshow("Semantic overlay", overlay);
   cv::waitKey(0);
-  return 0;
 }

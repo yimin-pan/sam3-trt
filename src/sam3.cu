@@ -28,159 +28,185 @@ SAM3::SAM3(const std::string &engine_path, float score_threshold,
 }
 
 SAM3::~SAM3() {
-  unpin_opencv_matrices_();
+  unpin_image_buffers_();
   if (is_zerocopy_) {
-    for (void *p : io_host_buffers_) {
+    for (auto &[name, p] : trt_host_buffers_map_) {
       if (p)
         cudaFreeHost(p);
     }
   } else {
-    for (void *p : input_gpu_) {
+    for (auto &[name, p] : trt_input_buffers_map_) {
       if (p)
         cudaFree(p);
     }
-    for (void *p : output_gpu_) {
+    for (auto &[name, p] : trt_output_buffers_map_) {
       if (p)
         cudaFree(p);
     }
   }
 }
 
-void SAM3::ensure_opencv_buffers_(int height, int width) {
-  if (host_input_ && input_width_ == width && input_height_ == height)
+void SAM3::ensure_image_buffers_(int height, int width, int channels) {
+  if (pinned_image_host_ptr_ && pinned_image_witdth_ == width && pinned_image_height_ == height && pinned_image_channels_ == channels)
     return;
-  unpin_opencv_matrices_();
-  pin_opencv_matrices_(height, width);
+  unpin_image_buffers_();
+  pin_image_buffers_(height, width, channels);
 }
 
-void SAM3::unpin_opencv_matrices_() {
-  if (!host_input_)
+void SAM3::unpin_image_buffers_() {
+  if (!pinned_image_host_ptr_)
     return;
-  cuda_check(cudaFreeHost(host_input_), "cudaFreeHost pinned input");
-  host_input_ = nullptr;
-  input_width_ = input_height_ = 0;
-  if (!is_zerocopy_ && opencv_input_) {
-    cuda_check(cudaFree(opencv_input_), "freeing dGPU opencv input");
-    opencv_input_ = nullptr;
+  cuda_check(cudaFreeHost(pinned_image_host_ptr_), "cudaFreeHost pinned input");
+  pinned_image_host_ptr_ = nullptr;
+  pinned_image_witdth_ = pinned_image_height_ = 0;
+  if (!is_zerocopy_) {
+    cuda_check(cudaFree(pinned_image_device_ptr_), "freeing dGPU opencv input");
   }
-  input_ptr_ = nullptr;
+  pinned_image_device_ptr_ = nullptr;
 }
 
-void SAM3::pin_opencv_matrices_(int height, int width) {
-  input_width_ = width;
-  input_height_ = height;
-  opencv_inbytes_ = static_cast<size_t>(height) * static_cast<size_t>(width) * 3u;
+void SAM3::pin_image_buffers_(int height, int width, int channels) {
+  pinned_image_witdth_ = width;
+  pinned_image_height_ = height;
+  pinned_image_channels_ = channels;
+  pinned_image_bytes_ = static_cast<size_t>(height) * static_cast<size_t>(width) * static_cast<size_t>(channels);
   const unsigned int flags =
       is_zerocopy_ ? cudaHostAllocMapped : cudaHostAllocDefault;
-  cuda_check(cudaHostAlloc(reinterpret_cast<void **>(&host_input_), opencv_inbytes_, flags),
+  cuda_check(cudaHostAlloc(reinterpret_cast<void **>(&pinned_image_host_ptr_), pinned_image_bytes_, flags),
              "cudaHostAlloc pinned input");
   if (is_zerocopy_) {
-    cuda_check(cudaHostGetDevicePointer(reinterpret_cast<void **>(&input_ptr_), host_input_, 0),
+    cuda_check(cudaHostGetDevicePointer(reinterpret_cast<void **>(&pinned_image_device_ptr_), pinned_image_host_ptr_, 0),
                "getting device pointer for zerocopy input");
   } else {
-    cuda_check(cudaMalloc(&opencv_input_, opencv_inbytes_),
+    cuda_check(cudaMalloc(&pinned_image_device_ptr_, pinned_image_bytes_),
                "allocating dGPU input buffer");
   }
 }
 
-cv::Mat
-SAM3::instance_segmentation(const cv::Mat &input_image) {
-  cv::Mat empty;
-  if (input_image.empty()) {
-    std::cerr << "instance_segmentation: received empty image." << std::endl;
-    return empty;
+void SAM3::set_prompt(const SAM3Prompt &prompt) {
+  if (prompt_ == prompt.prompt)
+    return;
+  prompt_ = prompt.prompt;
+  size_t bytes = SAM3_PROMPT_EMBEDDING_DIM * sizeof(int64_t);
+  if (is_zerocopy_) {
+    std::memcpy(trt_host_buffers_map_["input_ids"], prompt.input_ids.data(), bytes);
+    std::memcpy(trt_host_buffers_map_["attention_mask"], prompt.attention_mask.data(), bytes);
   }
-  ensure_opencv_buffers_(input_image.rows, input_image.cols);
+  else{
+    cuda_check(cudaMemcpyAsync(trt_input_buffers_map_["input_ids"], prompt.input_ids.data(), bytes,
+                               cudaMemcpyHostToDevice, sam3_stream_),
+               "async memcpy input_ids to device");
+    cuda_check(cudaMemcpyAsync(trt_input_buffers_map_["attention_mask"], prompt.attention_mask.data(), bytes,
+                               cudaMemcpyHostToDevice, sam3_stream_),
+               "async memcpy attention_mask to device");
+  }
+}
+
+cv::Mat
+SAM3::instance_segmentation(const cv::Mat &input_image, const SAM3Prompt &prompt) {
+  if (input_image.empty()) {
+    throw std::runtime_error("instance_segmentation: received empty image.");
+  }
+
+  // Copy image to pinned_image_host_ptr_
+  ensure_image_buffers_(input_image.rows, input_image.cols, input_image.channels());
   if (input_image.isContinuous())
-    std::memcpy(host_input_, input_image.data, opencv_inbytes_);
+    std::memcpy(pinned_image_host_ptr_, input_image.data, pinned_image_bytes_);
   else {
     for (int y = 0; y < input_image.rows; ++y)
-      std::memcpy(host_input_ + static_cast<size_t>(y) * input_image.cols * 3,
+      std::memcpy(pinned_image_host_ptr_ + static_cast<size_t>(y) * input_image.cols * 3,
                   input_image.ptr(y), static_cast<size_t>(input_image.cols) * 3);
   }
-  gsize_.x = (sam3_input_w_ + bsize_.x - 1) / (THREAD_COARSENING_FACTOR * bsize_.x);
-  gsize_.y = (sam3_input_h_ + bsize_.y - 1) / (THREAD_COARSENING_FACTOR * bsize_.y);
+
+  // Preprocess image and save in trt input buffers
+  gsize_.x = (SAM3_INPUT_WIDTH + bsize_.x - 1) / (THREAD_COARSENING_FACTOR * bsize_.x);
+  gsize_.y = (SAM3_INPUT_HEIGHT + bsize_.y - 1) / (THREAD_COARSENING_FACTOR * bsize_.y);
   if (!is_zerocopy_) {
-    cuda_check(cudaMemcpyAsync(opencv_input_, host_input_, opencv_inbytes_,
+    cuda_check(cudaMemcpyAsync(pinned_image_device_ptr_, pinned_image_host_ptr_, pinned_image_bytes_,
                                cudaMemcpyHostToDevice, sam3_stream_),
                "async memcpy input to device");
-    input_ptr_ = static_cast<uint8_t *>(opencv_input_);
   }
   preprocess<<<gsize_, bsize_, 0, sam3_stream_>>>(
-      input_ptr_, static_cast<float *>(input_gpu_[0]), input_image.cols,
-      input_image.rows, 3, sam3_input_w_, sam3_input_h_);
+      pinned_image_device_ptr_, static_cast<float *>(trt_input_buffers_map_["pixel_values"]), input_image.cols,
+      input_image.rows, 3);
+
+  // Save prompt in trt input buffers
+  set_prompt(prompt);
+
+  // Run inference
   trt_ctx_->enqueueV3(sam3_stream_);
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync after enqueue");
 
+  // Postprocess output to get uint32_t label map
   const int W = SAM3_OUTMASK_WIDTH;
   const int H = SAM3_OUTMASK_HEIGHT;
   const int Q = SAM3_NUM_MASKS;
-  const size_t hw = static_cast<size_t>(W) * static_cast<size_t>(H);
-  const size_t label_bytes = hw * sizeof(uint32_t);
-
+  const size_t label_bytes = static_cast<size_t>(W) * static_cast<size_t>(H) * sizeof(uint32_t);
   uint32_t *label_map_device = nullptr;
   cuda_check(cudaMalloc(&label_map_device, label_bytes),
              "cudaMalloc label_map_device");
   cuda_check(cudaMemsetAsync(label_map_device, 0, label_bytes, sam3_stream_),
              "memset label_map_device");
-
   dim3 block(16, 16, 1);
   dim3 grid((W + block.x - 1) / block.x, (H + block.y - 1) / block.y, Q);
   postprocess_instance_segmentation<<<grid, block, 0, sam3_stream_>>>(
       label_map_device,
-      static_cast<const float *>(output_gpu_[0]),
-      static_cast<const float *>(output_gpu_[1]),
-      static_cast<const float *>(output_gpu_[2]),
+      static_cast<const float *>(trt_output_buffers_map_["pred_masks"]),
+      static_cast<const float *>(trt_output_buffers_map_["pred_logits"]),
+      static_cast<const float *>(trt_output_buffers_map_["presence_logits"]),
       W, H, BATCH_IDX, score_threshold_, mask_threshold_);
 
-  std::vector<uint32_t> label_map_host(hw);
-  cuda_check(cudaMemcpyAsync(label_map_host.data(), label_map_device,
-                             label_bytes, cudaMemcpyDeviceToHost, sam3_stream_),
+  // Copy label map to host cv::Mat
+  cv::Mat label_map_cv(H, W, CV_32SC1);
+  cuda_check(cudaMemcpyAsync(label_map_cv.data, label_map_device, label_bytes,
+                             cudaMemcpyDeviceToHost, sam3_stream_),
              "memcpy label_map_device -> host");
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync get_instance_masks");
   cudaFree(label_map_device);
 
-  cv::Mat label_map_288(H, W, CV_8UC1);
-  for (size_t i = 0; i < hw; ++i) {
-    const uint32_t v = label_map_host[i];
-    label_map_288.data[i] = (v > 0 && v <= static_cast<uint32_t>(Q))
-                                ? static_cast<uint8_t>(v)
-                                : static_cast<uint8_t>(0);
-  }
-  cv::Mat result;
-  cv::resize(label_map_288, result, cv::Size(input_image.cols, input_image.rows),
+  // Resize label map to input image size
+  cv::Mat label_map_resized_cv;
+  label_map_cv.convertTo(label_map_resized_cv, CV_8UC1);
+  cv::resize(label_map_resized_cv, label_map_resized_cv, cv::Size(input_image.cols, input_image.rows),
              0, 0, cv::INTER_NEAREST);
-  return result;
+  return label_map_resized_cv;
 }
 
-cv::Mat SAM3::semantic_segmentation(const cv::Mat &input_image) {
-  cv::Mat empty;
+cv::Mat SAM3::semantic_segmentation(const cv::Mat &input_image, const SAM3Prompt &prompt) {
   if (input_image.empty()) {
-    std::cerr << "semantic_segmentation: received empty image." << std::endl;
-    return empty;
+    throw std::runtime_error("semantic_segmentation: received empty image.");
   }
-  ensure_opencv_buffers_(input_image.rows, input_image.cols);
+
+  // Copy image data to pinned_image_host_ptr_
+  ensure_image_buffers_(input_image.rows, input_image.cols, input_image.channels());
   if (input_image.isContinuous())
-    std::memcpy(host_input_, input_image.data, opencv_inbytes_);
+    std::memcpy(pinned_image_host_ptr_, input_image.data, pinned_image_bytes_);
   else {
     for (int y = 0; y < input_image.rows; ++y)
-      std::memcpy(host_input_ + static_cast<size_t>(y) * input_image.cols * 3,
+      std::memcpy(pinned_image_host_ptr_ + static_cast<size_t>(y) * input_image.cols * 3,
                   input_image.ptr(y), static_cast<size_t>(input_image.cols) * 3);
   }
-  gsize_.x = (sam3_input_w_ + bsize_.x - 1) / (THREAD_COARSENING_FACTOR * bsize_.x);
-  gsize_.y = (sam3_input_h_ + bsize_.y - 1) / (THREAD_COARSENING_FACTOR * bsize_.y);
+
+  // Preprocess image and save result in trt_input_map_["pixel_values"]
+  gsize_.x = (SAM3_INPUT_WIDTH + bsize_.x - 1) / (THREAD_COARSENING_FACTOR * bsize_.x);
+  gsize_.y = (SAM3_INPUT_HEIGHT + bsize_.y - 1) / (THREAD_COARSENING_FACTOR * bsize_.y);
   if (!is_zerocopy_) {
-    cuda_check(cudaMemcpyAsync(opencv_input_, host_input_, opencv_inbytes_,
+    cuda_check(cudaMemcpyAsync(pinned_image_device_ptr_, pinned_image_host_ptr_, pinned_image_bytes_,
                                cudaMemcpyHostToDevice, sam3_stream_),
                "async memcpy input to device");
-    input_ptr_ = static_cast<uint8_t *>(opencv_input_);
   }
   preprocess<<<gsize_, bsize_, 0, sam3_stream_>>>(
-      input_ptr_, static_cast<float *>(input_gpu_[0]), input_image.cols,
-      input_image.rows, 3, sam3_input_w_, sam3_input_h_);
+      pinned_image_device_ptr_, static_cast<float *>(trt_input_buffers_map_["pixel_values"]), input_image.cols,
+      input_image.rows, 3);
+
+  // Save prompt in trt input buffers
+  set_prompt(prompt);
+
+  // Run inference
   trt_ctx_->enqueueV3(sam3_stream_);
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync after enqueue");
 
+  // Postprocess output
   const int W = input_image.cols;
   const int H = input_image.rows;
   const size_t out_bytes = static_cast<size_t>(W) * static_cast<size_t>(H);
@@ -191,7 +217,7 @@ cv::Mat SAM3::semantic_segmentation(const cv::Mat &input_image) {
   dim3 block(16, 16, 1);
   dim3 grid((W + block.x - 1) / block.x, (H + block.y - 1) / block.y);
   postprocess_semantic_segmentation<<<grid, block, 0, sam3_stream_>>>(
-      semantic_gpu, static_cast<const float *>(output_gpu_[3]),
+      semantic_gpu, static_cast<const float *>(trt_output_buffers_map_["semantic_seg"]),
       W, H, SAM3_OUTMASK_WIDTH, SAM3_OUTMASK_HEIGHT, mask_threshold_);
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync semantic kernel");
 
@@ -225,9 +251,13 @@ void SAM3::load_engine_() {
 
 void SAM3::allocate_io_buffers_() {
   int nb_io = trt_engine_->getNbIOTensors();
+
+  // Allocate buffers for each input and output tensor
   for (int io_idx = 0; io_idx <= nb_io - 1; io_idx++) {
     const char *name = trt_engine_->getIOTensorName(io_idx);
     nvinfer1::TensorIOMode mode = trt_engine_->getTensorIOMode(name);
+
+    // Compute size based on dtype and dims
     nvinfer1::Dims dims = trt_engine_->getTensorShape(name);
     nvinfer1::DataType dtype = trt_engine_->getTensorDataType(name);
     size_t nbytes = NV_DTYPE_TO_SIZE.at(dtype);
@@ -235,15 +265,16 @@ void SAM3::allocate_io_buffers_() {
       nbytes *= std::max(1, (int)dims.d[idx]);
     }
 
-    void *host_buf = nullptr;
+    // Allocate host or device memory and attach to trt
     void *gpu_buf = nullptr;
     if (is_zerocopy_) {
+      void *host_buf = nullptr;
       cuda_check(cudaHostAlloc(&host_buf, nbytes, cudaHostAllocMapped),
                  " allocating pinned io buffer (zerocopy)");
       std::memset(host_buf, 0, nbytes);
       cuda_check(cudaHostGetDevicePointer(&gpu_buf, host_buf, 0),
                  " device pointer for zerocopy io buffer");
-      io_host_buffers_.push_back(host_buf);
+      trt_host_buffers_map_[name] = host_buf;
     } else {
       cuda_check(cudaMalloc(&gpu_buf, nbytes),
                  " allocating GPU io buffer (dGPU)");
@@ -251,14 +282,11 @@ void SAM3::allocate_io_buffers_() {
     }
     trt_ctx_->setTensorAddress(name, gpu_buf);
 
+    // Push buffer pointer to input or output vectors
     if (mode == nvinfer1::TensorIOMode::kINPUT) {
-      input_gpu_.push_back(gpu_buf);
-      if (name == std::string("pixel_values")) {
-        sam3_input_w_ = dims.d[3];
-        sam3_input_h_ = dims.d[2];
-      }
+      trt_input_buffers_map_[name] = gpu_buf;
     } else if (mode == nvinfer1::TensorIOMode::kOUTPUT) {
-      output_gpu_.push_back(gpu_buf);
+      trt_output_buffers_map_[name] = gpu_buf;
     }
   }
 }
