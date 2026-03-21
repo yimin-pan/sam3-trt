@@ -61,6 +61,8 @@ int main(int argc, char **argv) {
       (argc >= 2) ? std::string(argv[1]) : DEFAULT_IMAGE_PATH;
   std::string sam3_trt_path =
       (argc >= 3) ? std::string(argv[2]) : SAM3_DEFAULT_PLAN_PATH;
+  std::string sam3_prompt_path =
+      (argc >= 4) ? std::string(argv[3]) : SAM3_DEFAULT_PROMPT_PATH;
 
   // load image
   std::cout << "Loading image: " << image_path << std::endl;
@@ -75,16 +77,19 @@ int main(int argc, char **argv) {
   // load engine
   std::cout << "Loading engine: " << sam3_trt_path << std::endl;
   SAM3 sam3(sam3_trt_path);
-  std::cout << "Engine loaded:" << sam3_trt_path << std::endl;
+
+  // load prompt
+  std::cout << "Loading prompt: " << sam3_prompt_path << std::endl;
+  SAM3Prompt prompt(sam3_prompt_path);
 
   // Benchmark instance segmentation
   std::cout << "Benchmarking instance segmentation..." << std::endl;
-  (void)sam3.instance_segmentation(image);
+  (void)sam3.instance_segmentation(image, prompt);
   std::vector<double> instance_times_ms;
   instance_times_ms.reserve(kNumRuns);
   for (int i = 0; i < kNumRuns; ++i) {
     auto t0 = std::chrono::high_resolution_clock::now();
-    (void)sam3.instance_segmentation(image);
+    (void)sam3.instance_segmentation(image, prompt);
     auto t1 = std::chrono::high_resolution_clock::now();
     instance_times_ms.push_back(
         1e-6 * static_cast<double>(
@@ -96,12 +101,12 @@ int main(int argc, char **argv) {
 
   // Benchmark semantic segmentation
   std::cout << "Benchmarking semantic segmentation..." << std::endl;
-  (void)sam3.semantic_segmentation(image);
+  (void)sam3.semantic_segmentation(image, prompt);
   std::vector<double> semantic_times_ms;
   semantic_times_ms.reserve(kNumRuns);
   for (int i = 0; i < kNumRuns; ++i) {
     auto t0 = std::chrono::high_resolution_clock::now();
-    (void)sam3.semantic_segmentation(image);
+    (void)sam3.semantic_segmentation(image, prompt);
     auto t1 = std::chrono::high_resolution_clock::now();
     semantic_times_ms.push_back(
         1e-6 * static_cast<double>(
