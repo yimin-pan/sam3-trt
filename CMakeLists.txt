@@ -13,7 +13,8 @@ set(CMAKE_CUDA_ARCHITECTURES "87;120")
 
 # Default TensorRT plan path and default image path
 set(SAM3_DEFAULT_PLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3/trt/model.plan")
-set(SAM3_TRACKER_DEFAULT_PLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3_tracker/trt/model.plan")
+set(SAM3_TRACKER_BOX_DEFAULT_PLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3_tracker_box/trt/model.plan")
+set(SAM3_TRACKER_POINTS_DEFAULT_PLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3_tracker_points/trt/model.plan")
 set(SAM3_DEFAULT_PROMPT_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3/prompts/cat.txt")
 set(DEFAULT_IMAGE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/example.png")
 
@@ -78,11 +79,17 @@ if(NOT TENSORRT_INCLUDE_DIR OR NOT TENSORRT_NVINFER_LIB OR NOT TENSORRT_NVONNXPA
   message(FATAL_ERROR "TensorRT headers/libraries not found.")
 endif()
 
-# sam3_trt library (SHARED on all platforms; on Windows we export symbols so the import .lib is created)
-add_library(sam3_trt SHARED
-  src/sam3.cu
-  src/prepost.cu
+# CUDA preprocess/postprocess kernels (STATIC so __global__ stubs link into each .so that needs them)
+add_library(sam3_prepost STATIC src/prepost.cu)
+set_target_properties(sam3_prepost PROPERTIES
+  CUDA_SEPARABLE_COMPILATION ON
+  POSITION_INDEPENDENT_CODE ON
 )
+target_include_directories(sam3_prepost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(sam3_prepost PRIVATE CUDA::cudart)
+
+# sam3_trt library (SHARED on all platforms; on Windows we export symbols so the import .lib is created)
+add_library(sam3_trt SHARED src/sam3.cu)
 set_target_properties(sam3_trt PROPERTIES
   CUDA_SEPARABLE_COMPILATION ON
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
@@ -97,6 +104,7 @@ target_include_directories(sam3_trt SYSTEM PRIVATE
   ${OpenCV_INCLUDE_DIRS}
   ${TENSORRT_INCLUDE_DIR}
 )
+target_link_libraries(sam3_trt PRIVATE sam3_prepost)
 target_link_libraries(sam3_trt PUBLIC
   CUDA::cudart
   ${TENSORRT_NVINFER_LIB}
@@ -107,13 +115,12 @@ if(TENSORRT_NVINFER_PLUGIN_LIB)
   target_link_libraries(sam3_trt PUBLIC ${TENSORRT_NVINFER_PLUGIN_LIB})
 endif()
 
-# Tracker prompt buffers (host-side; used by SAM3 tracker example / library)
-add_library(sam3_tracker_input STATIC src/sam3_tracker_input.cpp)
-target_include_directories(sam3_tracker_input PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(sam3_tracker_input PUBLIC ${OpenCV_LIBRARIES} PRIVATE CUDA::cudart)
-
 # SAM 3 Tracker TensorRT library
-add_library(sam3_tracker_trt SHARED src/sam3_tracker.cu)
+add_library(sam3_tracker_trt SHARED
+  src/sam3_tracker_base.cu
+  src/sam3_tracker_box.cu
+  src/sam3_tracker_points.cu
+)
 set_target_properties(sam3_tracker_trt PROPERTIES
   CUDA_SEPARABLE_COMPILATION ON
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
@@ -128,8 +135,16 @@ target_include_directories(sam3_tracker_trt SYSTEM PRIVATE
   ${OpenCV_INCLUDE_DIRS}
   ${TENSORRT_INCLUDE_DIR}
 )
-# Resolve preprocess / postprocess kernels from prepost.cu (in sam3_trt)
-target_link_libraries(sam3_tracker_trt PUBLIC sam3_trt sam3_tracker_input)
+target_link_libraries(sam3_tracker_trt PRIVATE sam3_prepost)
+target_link_libraries(sam3_tracker_trt PUBLIC
+  CUDA::cudart
+  ${TENSORRT_NVINFER_LIB}
+  ${TENSORRT_NVONNXPARSER_LIB}
+  ${OpenCV_LIBRARIES}
+)
+if(TENSORRT_NVINFER_PLUGIN_LIB)
+  target_link_libraries(sam3_tracker_trt PUBLIC ${TENSORRT_NVINFER_PLUGIN_LIB})
+endif()
 
 # Instance segmentation example executable
 add_executable(example_instance_segmentation examples/example_instance_segmentation.cpp)
@@ -173,7 +188,7 @@ set_target_properties(example_interactive_box_segmentation PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
 target_include_directories(example_interactive_box_segmentation PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_compile_definitions(example_interactive_box_segmentation PRIVATE SAM3_TRACKER_DEFAULT_PLAN_PATH=\"${SAM3_TRACKER_DEFAULT_PLAN_PATH}\" DEFAULT_IMAGE_PATH=\"${DEFAULT_IMAGE_PATH}\")
+target_compile_definitions(example_interactive_box_segmentation PRIVATE SAM3_TRACKER_BOX_DEFAULT_PLAN_PATH=\"${SAM3_TRACKER_BOX_DEFAULT_PLAN_PATH}\" DEFAULT_IMAGE_PATH=\"${DEFAULT_IMAGE_PATH}\")
 target_include_directories(example_interactive_box_segmentation SYSTEM PRIVATE
   ${OpenCV_INCLUDE_DIRS}
   ${TENSORRT_INCLUDE_DIR}
@@ -187,7 +202,7 @@ set_target_properties(example_interactive_points_segmentation PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
 target_include_directories(example_interactive_points_segmentation PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_compile_definitions(example_interactive_points_segmentation PRIVATE SAM3_TRACKER_DEFAULT_PLAN_PATH=\"${SAM3_TRACKER_DEFAULT_PLAN_PATH}\" DEFAULT_IMAGE_PATH=\"${DEFAULT_IMAGE_PATH}\")
+target_compile_definitions(example_interactive_points_segmentation PRIVATE SAM3_TRACKER_POINTS_DEFAULT_PLAN_PATH=\"${SAM3_TRACKER_POINTS_DEFAULT_PLAN_PATH}\" DEFAULT_IMAGE_PATH=\"${DEFAULT_IMAGE_PATH}\")
 target_include_directories(example_interactive_points_segmentation SYSTEM PRIVATE
   ${OpenCV_INCLUDE_DIRS}
   ${TENSORRT_INCLUDE_DIR}
@@ -277,8 +292,17 @@ if(WIN32)
 endif()
 
 # Install
-install(FILES include/utils.h include/sam3.cuh include/prepost.cuh include/sam3_tracker.cuh include/sam3_tracker_input.h DESTINATION include)
-install(TARGETS sam3_trt sam3_tracker_trt sam3_tracker_input example_instance_segmentation example_semantic_segmentation example_interactive_box_segmentation example_interactive_points_segmentation benchmark
+install(FILES
+  include/utils.h
+  include/sam3.cuh
+  include/prepost.cuh
+  include/sam3_tracker.cuh
+  include/sam3_tracker_base.cuh
+  include/sam3_tracker_box.cuh
+  include/sam3_tracker_points.cuh
+  DESTINATION include
+)
+install(TARGETS sam3_trt sam3_tracker_trt example_instance_segmentation example_semantic_segmentation example_interactive_box_segmentation example_interactive_points_segmentation benchmark
   RUNTIME DESTINATION bin
   LIBRARY DESTINATION lib
   ARCHIVE DESTINATION lib

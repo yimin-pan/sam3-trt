@@ -8,7 +8,6 @@
 #include <opencv2/imgproc.hpp>
 
 #include "sam3_tracker.cuh"
-#include "sam3_tracker_input.h"
 
 namespace {
 
@@ -22,7 +21,8 @@ const std::vector<cv::Vec3b> kPalette = {
 
 void draw_help(cv::Mat &img) {
   const char *lines[] = {
-      "B: draw box (Enter in ROI dialog confirms)",
+      "Enter: draw/select next box",
+      "ROI dialog: redraw freely, Enter confirms, c cancels",
       "R: reset all boxes and mask",
       "Q / Esc: quit",
   };
@@ -59,7 +59,7 @@ int main(int argc, char **argv) {
   const std::string image_path =
       (argc >= 2) ? std::string(argv[1]) : DEFAULT_IMAGE_PATH;
   const std::string engine_path =
-      (argc >= 3) ? std::string(argv[2]) : SAM3_TRACKER_DEFAULT_PLAN_PATH;
+      (argc >= 3) ? std::string(argv[2]) : SAM3_TRACKER_BOX_DEFAULT_PLAN_PATH;
 
   cv::Mat image = cv::imread(image_path);
   if (image.empty()) {
@@ -74,10 +74,10 @@ int main(int argc, char **argv) {
   cv::Mat last_labels;
 
   std::cout
-      << "Draw multiple boxes; each ROI confirm (Enter) runs inference on all "
-         "boxes so far.\n";
+      << "Press Enter to open ROI selection. Confirming ROI runs inference on "
+         "all boxes so far.\n";
 
-  SAM3Tracker tracker(engine_path);
+  SAM3TrackerBox tracker(engine_path);
 
   for (;;) {
     display = image.clone();
@@ -96,7 +96,7 @@ int main(int argc, char **argv) {
       last_labels = cv::Mat();
       continue;
     }
-    if (k != 'b' && k != 'B')
+    if (k != 13 && k != 10)
       continue;
 
     const cv::Rect roi = cv::selectROI(win, display, false, false);
@@ -105,9 +105,8 @@ int main(int argc, char **argv) {
 
     boxes.push_back(roi);
     try {
-      SAM3TrackerBoxInput box_input(boxes, image_size);
-      SAM3TrackerInteractiveBoxesOnly spec(box_input);
-      last_labels = tracker.interactive_segmentation(image, spec);
+      SAM3TrackerBoxInput sam3_tracker_input(boxes, image_size);
+      last_labels = tracker.interactive_segmentation(image, sam3_tracker_input);
     } catch (const std::exception &e) {
       std::cerr << e.what() << std::endl;
       boxes.pop_back();

@@ -12,5 +12,7 @@ dependencies = [
     "torch",
     "torchvision",
     "onnx",
+    "onnxscript",
     "transformers",
+    "opencv-python",
 ]

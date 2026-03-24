@@ -8,7 +8,6 @@
 #include <opencv2/imgproc.hpp>
 
 #include "sam3_tracker.cuh"
-#include "sam3_tracker_input.h"
 
 namespace {
 
@@ -75,8 +74,10 @@ void redraw(UiState *s) {
     for (const auto &pt : s->committed_pts[o])
       cv::circle(s->display, pt, 4, col, -1, cv::LINE_AA);
   }
-  for (const auto &pt : s->current_pts)
-    cv::circle(s->display, pt, 4, {255, 255, 255}, -1, cv::LINE_AA);
+  for (const auto &pt : s->current_pts) {
+    cv::circle(s->display, pt, 7, {0, 0, 0}, 2, cv::LINE_AA);
+    cv::circle(s->display, pt, 4, {0, 0, 255}, -1, cv::LINE_AA);
+  }
   draw_help(s->display);
 }
 
@@ -96,7 +97,7 @@ int main(int argc, char **argv) {
   const std::string image_path =
       (argc >= 2) ? std::string(argv[1]) : DEFAULT_IMAGE_PATH;
   const std::string engine_path =
-      (argc >= 3) ? std::string(argv[2]) : SAM3_TRACKER_DEFAULT_PLAN_PATH;
+      (argc >= 3) ? std::string(argv[2]) : SAM3_TRACKER_POINTS_DEFAULT_PLAN_PATH;
 
   cv::Mat image = cv::imread(image_path);
   if (image.empty()) {
@@ -110,7 +111,7 @@ int main(int argc, char **argv) {
   state.image_size = cv::Size(image.cols, image.rows);
   redraw(&state);
 
-  SAM3Tracker tracker(engine_path);
+  SAM3TrackerPoints tracker(engine_path);
   cv::namedWindow(win, cv::WINDOW_AUTOSIZE);
   cv::setMouseCallback(win, on_mouse, &state);
   cv::imshow(win, state.display);
@@ -146,10 +147,11 @@ int main(int argc, char **argv) {
       continue;
 
     try {
-      SAM3TrackerPointsInput pts_input(state.committed_pts, state.committed_lbl,
-                                       state.image_size);
-      SAM3TrackerInteractivePointsOnly spec(pts_input);
-      state.last_labels = tracker.interactive_segmentation(image, spec);
+      SAM3TrackerPointsInput sam3_tracker_input(state.committed_pts,
+                                                state.committed_lbl,
+                                                state.image_size);
+      state.last_labels =
+          tracker.interactive_segmentation(image, sam3_tracker_input);
     } catch (const std::exception &e) {
       std::cerr << e.what() << std::endl;
       state.last_labels = cv::Mat();

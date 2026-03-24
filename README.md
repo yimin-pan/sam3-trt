@@ -96,6 +96,8 @@ Use a Python environment with the [project dependencies](#python-setup) installe
 
 ```bash
 python scripts/sam3_onnx_export.py --prompt "cat"
+python scripts/sam3_tracker_box_onnx_export.py
+python scripts/sam3_tracker_points_onnx_export.py
 ```
 
 This writes **`exports/sam3/onnx/sam3.onnx`** by default. The `--prompt` is also exported to **`exports/sam3/prompts/<prompt>.txt`**.
@@ -107,11 +109,17 @@ This writes **`exports/sam3/onnx/sam3.onnx`** by default. The `--prompt` is also
 trtexec --onnx=exports/sam3/onnx/model.onnx \
         --saveEngine=exports/sam3/trt/model.plan \
         --fp16 --verbose
-trtexec --onnx=exports/sam3_tracker/onnx/model.onnx \
-        --saveEngine=exports/sam3_tracker/trt/model.plan \
-        --minShapes=pixel_values:1x3x1008x1008,input_boxes:1x0x4,input_points:1x0x1x2,input_labels:1x0x1 \
-        --optShapes=pixel_values:1x3x1008x1008,input_boxes:1x4x4,input_points:1x4x8x2,input_labels:1x4x8 \
-        --maxShapes=pixel_values:1x3x1008x1008,input_boxes:1x32x4,input_points:1x32x32x2,input_labels:1x32x32 \
+trtexec --onnx=exports/sam3_tracker_box/onnx/model.onnx \
+        --saveEngine=exports/sam3_tracker_box/trt/model.plan \
+        --minShapes=pixel_values:1x3x1008x1008,input_boxes:1x1x4 \
+        --optShapes=pixel_values:1x3x1008x1008,input_boxes:1x1x4 \
+        --maxShapes=pixel_values:1x3x1008x1008,input_boxes:1x32x4 \
+        --fp16 --verbose
+trtexec --onnx=exports/sam3_tracker_points/onnx/model.onnx \
+        --saveEngine=exports/sam3_tracker_points/trt/model.plan \
+        --minShapes=pixel_values:1x3x1008x1008,input_points:1x1x1x2,input_labels:1x1x1 \
+        --optShapes=pixel_values:1x3x1008x1008,input_points:1x1x1x2,input_labels:1x1x1 \
+        --maxShapes=pixel_values:1x3x1008x1008,input_points:1x32x32x2,input_labels:1x32x32 \
         --fp16 --verbose
 ```
 
