@@ -12,8 +12,9 @@ set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 set(CMAKE_CUDA_ARCHITECTURES "87;120")
 
 # Default TensorRT plan path and default image path
-set(SAM3_DEFAULT_PLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/sam3/trt/sam3_fp16.plan")
-set(SAM3_DEFAULT_PROMPT_PATH "${CMAKE_CURRENT_SOURCE_DIR}/sam3/prompts/cat.txt")
+set(SAM3_DEFAULT_PLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3/trt/model.plan")
+set(SAM3_TRACKER_DEFAULT_PLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3_tracker/trt/model.plan")
+set(SAM3_DEFAULT_PROMPT_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3/prompts/cat.txt")
 set(DEFAULT_IMAGE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/example.png")
 
 # Dependencies
@@ -84,8 +85,8 @@ add_library(sam3_trt SHARED
 )
 set_target_properties(sam3_trt PROPERTIES
   CUDA_SEPARABLE_COMPILATION ON
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
 if(WIN32)
   target_compile_definitions(sam3_trt PRIVATE SAM3_TRT_EXPORTS)
@@ -106,11 +107,35 @@ if(TENSORRT_NVINFER_PLUGIN_LIB)
   target_link_libraries(sam3_trt PUBLIC ${TENSORRT_NVINFER_PLUGIN_LIB})
 endif()
 
+# Tracker prompt buffers (host-side; used by SAM3 tracker example / library)
+add_library(sam3_tracker_input STATIC src/sam3_tracker_input.cpp)
+target_include_directories(sam3_tracker_input PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(sam3_tracker_input PUBLIC ${OpenCV_LIBRARIES} PRIVATE CUDA::cudart)
+
+# SAM 3 Tracker TensorRT library
+add_library(sam3_tracker_trt SHARED src/sam3_tracker.cu)
+set_target_properties(sam3_tracker_trt PROPERTIES
+  CUDA_SEPARABLE_COMPILATION ON
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+)
+if(WIN32)
+  target_compile_definitions(sam3_tracker_trt PRIVATE SAM3_TRT_EXPORTS)
+  target_link_options(sam3_tracker_trt PRIVATE "/IMPLIB:$<TARGET_LINKER_FILE:sam3_tracker_trt>")
+endif()
+target_include_directories(sam3_tracker_trt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(sam3_tracker_trt SYSTEM PRIVATE
+  ${OpenCV_INCLUDE_DIRS}
+  ${TENSORRT_INCLUDE_DIR}
+)
+# Resolve preprocess / postprocess kernels from prepost.cu (in sam3_trt)
+target_link_libraries(sam3_tracker_trt PUBLIC sam3_trt sam3_tracker_input)
+
 # Instance segmentation example executable
-add_executable(example_instance_segmentation src/example_instance_segmentation.cpp)
+add_executable(example_instance_segmentation examples/example_instance_segmentation.cpp)
 set_target_properties(example_instance_segmentation PROPERTIES
   WIN32_EXECUTABLE FALSE
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
 target_include_directories(example_instance_segmentation PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_definitions(example_instance_segmentation PRIVATE SAM3_DEFAULT_PLAN_PATH=\"${SAM3_DEFAULT_PLAN_PATH}\" SAM3_DEFAULT_PROMPT_PATH=\"${SAM3_DEFAULT_PROMPT_PATH}\" DEFAULT_IMAGE_PATH=\"${DEFAULT_IMAGE_PATH}\")
@@ -122,15 +147,12 @@ target_link_libraries(example_instance_segmentation
   sam3_trt
   ${OpenCV_LIBRARIES}
 )
-if(MSVC)
-  target_link_options(example_instance_segmentation PRIVATE /SUBSYSTEM:CONSOLE)
-endif()
 
 # Semantic segmentation example executable
-add_executable(example_semantic_segmentation src/example_semantic_segmentation.cpp)
+add_executable(example_semantic_segmentation examples/example_semantic_segmentation.cpp)
 set_target_properties(example_semantic_segmentation PROPERTIES
   WIN32_EXECUTABLE FALSE
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
 target_include_directories(example_semantic_segmentation PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_definitions(example_semantic_segmentation PRIVATE SAM3_DEFAULT_PLAN_PATH=\"${SAM3_DEFAULT_PLAN_PATH}\" SAM3_DEFAULT_PROMPT_PATH=\"${SAM3_DEFAULT_PROMPT_PATH}\" DEFAULT_IMAGE_PATH=\"${DEFAULT_IMAGE_PATH}\")
@@ -142,15 +164,41 @@ target_link_libraries(example_semantic_segmentation
   sam3_trt
   ${OpenCV_LIBRARIES}
 )
-if(MSVC)
-  target_link_options(example_semantic_segmentation PRIVATE /SUBSYSTEM:CONSOLE)
-endif()
+
+# Sam3 tracker interactive examples
+add_executable(example_interactive_box_segmentation
+  examples/example_interactive_box_segmentation.cpp)
+set_target_properties(example_interactive_box_segmentation PROPERTIES
+  WIN32_EXECUTABLE FALSE
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+)
+target_include_directories(example_interactive_box_segmentation PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_definitions(example_interactive_box_segmentation PRIVATE SAM3_TRACKER_DEFAULT_PLAN_PATH=\"${SAM3_TRACKER_DEFAULT_PLAN_PATH}\" DEFAULT_IMAGE_PATH=\"${DEFAULT_IMAGE_PATH}\")
+target_include_directories(example_interactive_box_segmentation SYSTEM PRIVATE
+  ${OpenCV_INCLUDE_DIRS}
+  ${TENSORRT_INCLUDE_DIR}
+)
+target_link_libraries(example_interactive_box_segmentation PRIVATE sam3_tracker_trt ${OpenCV_LIBRARIES})
+
+add_executable(example_interactive_points_segmentation
+  examples/example_interactive_points_segmentation.cpp)
+set_target_properties(example_interactive_points_segmentation PROPERTIES
+  WIN32_EXECUTABLE FALSE
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+)
+target_include_directories(example_interactive_points_segmentation PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_definitions(example_interactive_points_segmentation PRIVATE SAM3_TRACKER_DEFAULT_PLAN_PATH=\"${SAM3_TRACKER_DEFAULT_PLAN_PATH}\" DEFAULT_IMAGE_PATH=\"${DEFAULT_IMAGE_PATH}\")
+target_include_directories(example_interactive_points_segmentation SYSTEM PRIVATE
+  ${OpenCV_INCLUDE_DIRS}
+  ${TENSORRT_INCLUDE_DIR}
+)
+target_link_libraries(example_interactive_points_segmentation PRIVATE sam3_tracker_trt ${OpenCV_LIBRARIES})
 
 # Benchmark executable
-add_executable(benchmark src/benchmark.cpp)
+add_executable(benchmark examples/benchmark.cpp)
 set_target_properties(benchmark PROPERTIES
   WIN32_EXECUTABLE FALSE
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
 target_include_directories(benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_definitions(benchmark PRIVATE SAM3_DEFAULT_PLAN_PATH=\"${SAM3_DEFAULT_PLAN_PATH}\" SAM3_DEFAULT_PROMPT_PATH=\"${SAM3_DEFAULT_PROMPT_PATH}\" DEFAULT_IMAGE_PATH=\"${DEFAULT_IMAGE_PATH}\")
@@ -162,12 +210,10 @@ target_link_libraries(benchmark
   sam3_trt
   ${OpenCV_LIBRARIES}
 )
-if(MSVC)
-  target_link_options(benchmark PRIVATE /SUBSYSTEM:CONSOLE)
-endif()
 
-# On Windows copy OpenCV and TensorRT DLLs next to the exe
+# On Windows copy DLLs to output directory
 if(WIN32)
+  # Copy OpenCV DLLs
   foreach(_vc "vc16" "vc17")
     set(OPENCV_BIN "${OPENCV_PREFIX}/build/x64/${_vc}/bin")
     if(EXISTS "${OPENCV_BIN}")
@@ -179,6 +225,12 @@ if(WIN32)
         add_custom_command(TARGET example_semantic_segmentation POST_BUILD
           COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:example_semantic_segmentation>"
           COMMENT "Copying OpenCV DLL to output directory")
+        add_custom_command(TARGET example_interactive_box_segmentation POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:example_interactive_box_segmentation>"
+          COMMENT "Copying OpenCV DLL to output directory")
+        add_custom_command(TARGET example_interactive_points_segmentation POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:example_interactive_points_segmentation>"
+          COMMENT "Copying OpenCV DLL to output directory")
         add_custom_command(TARGET benchmark POST_BUILD
           COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:benchmark>"
           COMMENT "Copying OpenCV DLL to output directory")
@@ -186,7 +238,7 @@ if(WIN32)
       break()
     endif()
   endforeach()
-
+  # Copy TensorRT DLLs
   set(_trt_dll_dirs "${TENSORRT_ROOT}/lib" "${TENSORRT_ROOT}/bin")
   foreach(_trt_dll_dir ${_trt_dll_dirs})
     if(EXISTS "${_trt_dll_dir}")
@@ -198,17 +250,35 @@ if(WIN32)
         add_custom_command(TARGET example_semantic_segmentation POST_BUILD
           COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:example_semantic_segmentation>"
           COMMENT "Copying TensorRT DLL to output directory")
+        add_custom_command(TARGET example_interactive_box_segmentation POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:example_interactive_box_segmentation>"
+          COMMENT "Copying TensorRT DLL to output directory")
+        add_custom_command(TARGET example_interactive_points_segmentation POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:example_interactive_points_segmentation>"
+          COMMENT "Copying TensorRT DLL to output directory")
         add_custom_command(TARGET benchmark POST_BUILD
           COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:benchmark>"
           COMMENT "Copying TensorRT DLL to output directory")
       endforeach()
     endif()
   endforeach()
+  add_custom_command(TARGET example_interactive_box_segmentation POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:sam3_tracker_trt>" "$<TARGET_FILE_DIR:example_interactive_box_segmentation>"
+    COMMENT "Copying sam3_tracker_trt next to example_interactive_box_segmentation")
+  add_custom_command(TARGET example_interactive_box_segmentation POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:sam3_trt>" "$<TARGET_FILE_DIR:example_interactive_box_segmentation>"
+    COMMENT "Copying sam3_trt next to example_interactive_box_segmentation")
+  add_custom_command(TARGET example_interactive_points_segmentation POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:sam3_tracker_trt>" "$<TARGET_FILE_DIR:example_interactive_points_segmentation>"
+    COMMENT "Copying sam3_tracker_trt next to example_interactive_points_segmentation")
+  add_custom_command(TARGET example_interactive_points_segmentation POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:sam3_trt>" "$<TARGET_FILE_DIR:example_interactive_points_segmentation>"
+    COMMENT "Copying sam3_trt next to example_interactive_points_segmentation")
 endif()
 
 # Install
-install(FILES include/utils.h include/sam3.cuh include/prepost.cuh DESTINATION include)
-install(TARGETS sam3_trt example_instance_segmentation example_semantic_segmentation benchmark
+install(FILES include/utils.h include/sam3.cuh include/prepost.cuh include/sam3_tracker.cuh include/sam3_tracker_input.h DESTINATION include)
+install(TARGETS sam3_trt sam3_tracker_trt sam3_tracker_input example_instance_segmentation example_semantic_segmentation example_interactive_box_segmentation example_interactive_points_segmentation benchmark
   RUNTIME DESTINATION bin
   LIBRARY DESTINATION lib
   ARCHIVE DESTINATION lib

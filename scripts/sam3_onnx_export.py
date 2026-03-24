@@ -9,13 +9,13 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _PROJECT_ROOT = os.path.normpath(os.path.join(_SCRIPT_DIR, ".."))
 
 
-class Sam3ONNXWrapper(torch.nn.Module):
-    def __init__(self, sam3, input_ids, attention_mask):
+class OnnxWrapper(torch.nn.Module):
+    def __init__(self, model):
         super().__init__()
-        self.sam3 = sam3
+        self.model = model
 
     def forward(self, pixel_values, input_ids, attention_mask):
-        outputs = self.sam3(
+        outputs = self.model(
             pixel_values=pixel_values,
             input_ids=input_ids,
             attention_mask=attention_mask,
@@ -30,17 +30,16 @@ class Sam3ONNXWrapper(torch.nn.Module):
 
 def parse_args():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--device", type=str, default="cpu")
     parser.add_argument("--prompt", type=str, default="cat")
     parser.add_argument(
         "--onnx_save_path",
         type=str,
-        default="sam3/onnx/sam3.onnx",
+        default="exports/sam3/onnx/model.onnx",
     )
     parser.add_argument(
         "--prompt_save_dir",
         type=str,
-        default=os.path.join("sam3", "prompts"),
+        default="exports/sam3/prompts",
         help="Directory for .txt outputs (relative to repo root, or absolute).",
     )
     return parser.parse_args()
@@ -50,7 +49,7 @@ if __name__ == "__main__":
     args = parse_args()
 
     # Load model and processor
-    model = Sam3Model.from_pretrained("facebook/sam3").to(args.device)
+    model = Sam3Model.from_pretrained("facebook/sam3").to("cpu")
     processor = Sam3Processor.from_pretrained("facebook/sam3")
     model.eval()
 
@@ -59,16 +58,14 @@ if __name__ == "__main__":
     image = cv2.imread(image_path)
 
     # Get model input from processor
-    inputs = processor(images=image, text=args.prompt, return_tensors="pt").to(
-        args.device
-    )
+    inputs = processor(images=image, text=args.prompt, return_tensors="pt").to("cpu")
     pixel_values = inputs["pixel_values"]
     input_ids = inputs["input_ids"]
     attention_mask = inputs["attention_mask"]
 
     # Export ONNX Model
     os.makedirs(os.path.dirname(args.onnx_save_path) or ".", exist_ok=True)
-    wrapper = Sam3ONNXWrapper(model, input_ids, attention_mask).to(args.device).eval()
+    wrapper = OnnxWrapper(model).to("cpu").eval()
     torch.onnx.export(
         wrapper,
         (pixel_values, input_ids, attention_mask),

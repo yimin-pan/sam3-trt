@@ -20,9 +20,9 @@
 #include <string>
 #include <vector>
 
-#include <cuda_runtime.h>
 #include <NvInfer.h>
 #include <NvInferRuntime.h>
+#include <cuda_runtime.h>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/opencv.hpp>
 
@@ -45,10 +45,8 @@ static SAM3_UNUSED void cuda_check(cudaError_t err, const char *msg) {
 #define BATCH_IDX 0
 
 const static std::map<nvinfer1::DataType, size_t> NV_DTYPE_TO_SIZE = {
-    {nvinfer1::DataType::kFLOAT, 4},
-    {nvinfer1::DataType::kHALF, 2},
-    {nvinfer1::DataType::kINT8, 1},
-    {nvinfer1::DataType::kINT32, 4},
+    {nvinfer1::DataType::kFLOAT, 4}, {nvinfer1::DataType::kHALF, 2},
+    {nvinfer1::DataType::kINT8, 1},  {nvinfer1::DataType::kINT32, 4},
     {nvinfer1::DataType::kINT64, 8},
 };
 
@@ -91,12 +89,12 @@ struct SAM3Prompt {
     input_ids = read_int64_line(in);
     attention_mask = read_int64_line(in);
     if (input_ids.size() != SAM3_PROMPT_EMBEDDING_DIM)
-      throw std::runtime_error("SAM3Prompt: input_ids length must be " + std::to_string(SAM3_PROMPT_EMBEDDING_DIM));
+      throw std::runtime_error("SAM3Prompt: input_ids length must be " +
+                               std::to_string(SAM3_PROMPT_EMBEDDING_DIM));
     if (attention_mask.size() != SAM3_PROMPT_EMBEDDING_DIM)
-      throw std::runtime_error("SAM3Prompt: attention_mask length must be " + std::to_string(SAM3_PROMPT_EMBEDDING_DIM));
+      throw std::runtime_error("SAM3Prompt: attention_mask length must be " +
+                               std::to_string(SAM3_PROMPT_EMBEDDING_DIM));
   }
-
- 
 };
 
 class SAM3_API SAM3 {
@@ -116,7 +114,8 @@ private:
   void set_prompt(const SAM3Prompt &prompt);
 
   const float mask_threshold_, score_threshold_;
-  size_t pinned_image_witdth_{0}, pinned_image_height_{0}, pinned_image_channels_{3}, pinned_image_bytes_{0};
+  size_t pinned_image_witdth_{0}, pinned_image_height_{0},
+      pinned_image_channels_{3}, pinned_image_bytes_{0};
   uint8_t *pinned_image_host_ptr_{nullptr}, *pinned_image_device_ptr_{nullptr};
   std::string prompt_;
 
@@ -127,7 +126,8 @@ private:
   dim3 gsize_;
 
   // trt variables
-  std::map<std::string, void *> trt_input_buffers_map_, trt_output_buffers_map_, trt_host_buffers_map_;
+  std::map<std::string, void *> trt_input_buffers_map_, trt_output_buffers_map_,
+      trt_host_buffers_map_;
   const std::string engine_path_;
   std::unique_ptr<nvinfer1::IRuntime> trt_runtime_;
   std::unique_ptr<nvinfer1::ICudaEngine> trt_engine_;

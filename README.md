@@ -94,22 +94,24 @@ Export ONNX and build the `.plan` file **once** (or when you change the model / 
 
 Use a Python environment with the [project dependencies](#python-setup) installed (e.g. after `pip install .`, or with `conda activate sam3` if you use the optional Conda env).
 
-From the **repository root**:
-
 ```bash
-python scripts/sam3_onnx_export.py
+python scripts/sam3_onnx_export.py --prompt "cat"
 ```
 
-This writes **`sam3/onnx/sam3.onnx`** by default. The `--prompt` flag only affects the **dummy example** used during ONNX tracing; runtime prompts come from the `.txt` files below.
-
-`sam3_onnx_export.py` can also write a matching prompt file under `sam3/prompts/` for that tracing prompt. For **additional prompts** without re-exporting ONNX, use the next step.
+This writes **`exports/sam3/onnx/sam3.onnx`** by default. The `--prompt` is also exported to **`exports/sam3/prompts/<prompt>.txt`**.
 
 ## 2. Build TensorRT engine
 
 **Linux:**
 ```bash
-trtexec --onnx=sam3/onnx/sam3.onnx \
-        --saveEngine=sam3/trt/sam3_fp16.plan \
+trtexec --onnx=exports/sam3/onnx/model.onnx \
+        --saveEngine=exports/sam3/trt/model.plan \
+        --fp16 --verbose
+trtexec --onnx=exports/sam3_tracker/onnx/model.onnx \
+        --saveEngine=exports/sam3_tracker/trt/model.plan \
+        --minShapes=pixel_values:1x3x1008x1008,input_boxes:1x0x4,input_points:1x0x1x2,input_labels:1x0x1 \
+        --optShapes=pixel_values:1x3x1008x1008,input_boxes:1x4x4,input_points:1x4x8x2,input_labels:1x4x8 \
+        --maxShapes=pixel_values:1x3x1008x1008,input_boxes:1x32x4,input_points:1x32x32x2,input_labels:1x32x32 \
         --fp16 --verbose
 ```
 
@@ -121,14 +123,12 @@ Replace `trtexec` with your actual TRT executable, e.g. `.\TensorRT-10.15.1.29\b
 
 # Regenerate prompt embeddings
 
-At inference time the network expects **`input_ids`** and **`attention_mask`** (same layout as Hugging Face `Sam3Processor`). For each wording you want at runtime, generate a **two-line** text file:
+At inference time the network expects **`input_ids`** and **`attention_mask`** (same layout as Hugging Face `Sam3Processor`). For each text prompt you want at runtime, generate a **two-line** text file:
 
 - **Line 1:** space-separated `input_ids` (from the processor; typically `int64`)
 - **Line 2:** space-separated `attention_mask`
 
-Files are stored under **`sam3/prompts/`** by default, named **`<prompt>.txt`** (the stem is the short prompt label, e.g. `cat` → `sam3/prompts/cat.txt`).
-
-From the **repository root**:
+Files are stored under **`exports/sam3/prompts/`** by default, named **`<prompt>.txt`** (the stem is the short prompt label, e.g. `cat` → `sam3/prompts/cat.txt`).
 
 ```bash
 python scripts/sam3_generate_text_prompt.py --prompt "cat"
@@ -139,6 +139,8 @@ python scripts/sam3_generate_text_prompt.py --prompt "cat"
 # Build and run (C++ examples)
 
 After completing [C++ setup](#c-setup), [exporting ONNX and building the engine](#onnx-and-tensorrt-engine-one-time), and placing at least one prompt file under `sam3/prompts/`, build from the repo root.
+
+Example and benchmark **sources** live under `examples/`; the CUDA library sources stay under `src/`.
 
 ## Build
 ```bash
@@ -155,6 +157,8 @@ Executables are written into `build/` on Linux, and into `build/Release/` on Win
 |------------|-------------|
 | `example_instance_segmentation` | Instance segmentation (one mask per detected instance) |
 | `example_semantic_segmentation` | Semantic segmentation (one mask per class) |
+| `example_interactive_box_segmentation` | Interactive multi-box segmentation (accumulate N, Enter per box) |
+| `example_interactive_points_segmentation` | Interactive multi-point / multi-object prompts (M per object, Enter per object) |
 | `benchmark` | Benchmark inference (no visualization) |
 
 **Usage:** `<executable> [image_path] [sam3_trt_path] [prompt_txt_path]`
@@ -170,15 +174,18 @@ All arguments are optional; CMake bakes in absolute defaults to the **repository
 cd build
 ./example_instance_segmentation
 ./example_semantic_segmentation
+./example_interactive_box_segmentation
+./example_interactive_points_segmentation
 ./benchmark
 ```
 
 **Windows:**
 ```powershell
-# build\Release\ or build\Debug\
-cd build\Release\
+cd build
 .\example_instance_segmentation.exe
 .\example_semantic_segmentation.exe
+.\example_interactive_box_segmentation.exe
+.\example_interactive_points_segmentation.exe
 .\benchmark.exe
 ```
 
