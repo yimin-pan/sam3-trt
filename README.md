@@ -1,6 +1,6 @@
 # Segment Anything 3 (SAM 3) — TensorRT Inference
 
-C++ inference for **SAM 3** using **TensorRT**. Builds a shared library and executables for instance / semantic segmentation on a single image. The TensorRT engine is built **once**; **text prompts** are supplied at runtime via small `.txt` files (token IDs and attention mask) generated in Python.
+C++ inference for **SAM 3** using **TensorRT**. Builds shared libraries and executables for two modes: **SAM3 PCS** (instance / semantic segmentation with runtime text prompts from `.txt` token files) and **SAM3 Tracker** (interactive segmentation with runtime **box** or **points** prompts).
 
 ---
 
