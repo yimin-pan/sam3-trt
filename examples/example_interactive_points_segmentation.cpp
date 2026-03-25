@@ -32,15 +32,15 @@ struct UiState {
 
 void draw_help(cv::Mat &img) {
   const char *lines[] = {
-      "Left click: add point (current object)",
-      "Enter: finish object, run inference (all objects)",
+      "Left click= positive point. Right click= negative point",
+      "Enter: finish object, run inference",
       "R: reset",
-      "Q / Esc: quit",
+      "Q / Esc: quit the program",
   };
   int y = 22;
   for (const char *s : lines) {
-    cv::putText(img, s, {10, y}, cv::FONT_HERSHEY_SIMPLEX, 0.5,
-                {0, 255, 255}, 1, cv::LINE_AA);
+    cv::putText(img, s, {10, y}, cv::FONT_HERSHEY_SIMPLEX, 0.5, {0, 255, 255},
+                1, cv::LINE_AA);
     y += 20;
   }
 }
@@ -71,22 +71,47 @@ void redraw(UiState *s) {
   const int n_colors = static_cast<int>(kPalette.size());
   for (size_t o = 0; o < s->committed_pts.size(); ++o) {
     const cv::Vec3b col = kPalette[o % n_colors];
-    for (const auto &pt : s->committed_pts[o])
-      cv::circle(s->display, pt, 4, col, -1, cv::LINE_AA);
+    for (size_t i = 0; i < s->committed_pts[o].size(); ++i) {
+      const auto &pt = s->committed_pts[o][i];
+      const int64_t lb = s->committed_lbl[o][i];
+      if (lb == 1) {
+        cv::circle(s->display, pt, 4, col, -1, cv::LINE_AA);
+      } else {
+        cv::circle(s->display, pt, 6, {0, 0, 0}, 2, cv::LINE_AA);
+        cv::line(s->display,
+                 {static_cast<int>(pt.x) - 4, static_cast<int>(pt.y)},
+                 {static_cast<int>(pt.x) + 4, static_cast<int>(pt.y)},
+                 {255, 255, 0}, 2, cv::LINE_AA);
+      }
+    }
   }
-  for (const auto &pt : s->current_pts) {
+  for (size_t i = 0; i < s->current_pts.size(); ++i) {
+    const auto &pt = s->current_pts[i];
+    const int64_t lb = s->current_lbl[i];
     cv::circle(s->display, pt, 7, {0, 0, 0}, 2, cv::LINE_AA);
-    cv::circle(s->display, pt, 4, {0, 0, 255}, -1, cv::LINE_AA);
+    if (lb == 1) {
+      cv::circle(s->display, pt, 4, {0, 0, 255}, -1, cv::LINE_AA);
+    } else {
+      cv::line(s->display, {static_cast<int>(pt.x) - 4, static_cast<int>(pt.y)},
+               {static_cast<int>(pt.x) + 4, static_cast<int>(pt.y)},
+               {255, 255, 0}, 2, cv::LINE_AA);
+    }
   }
   draw_help(s->display);
 }
 
 void on_mouse(int event, int x, int y, int, void *userdata) {
   auto *s = static_cast<UiState *>(userdata);
-  if (event != cv::EVENT_LBUTTONDOWN)
+  int64_t label = -1;
+  if (event == cv::EVENT_LBUTTONDOWN) {
+    label = 1;
+  } else if (event == cv::EVENT_RBUTTONDOWN) {
+    label = 0;
+  } else {
     return;
+  }
   s->current_pts.emplace_back(static_cast<float>(x), static_cast<float>(y));
-  s->current_lbl.push_back(1);
+  s->current_lbl.push_back(label);
   redraw(s);
   cv::imshow("Interactive points segmentation", s->display);
 }
@@ -96,8 +121,9 @@ void on_mouse(int event, int x, int y, int, void *userdata) {
 int main(int argc, char **argv) {
   const std::string image_path =
       (argc >= 2) ? std::string(argv[1]) : DEFAULT_IMAGE_PATH;
-  const std::string engine_path =
-      (argc >= 3) ? std::string(argv[2]) : SAM3_TRACKER_POINTS_DEFAULT_PLAN_PATH;
+  const std::string engine_path = (argc >= 3)
+                                      ? std::string(argv[2])
+                                      : SAM3_TRACKER_POINTS_DEFAULT_PLAN_PATH;
 
   cv::Mat image = cv::imread(image_path);
   if (image.empty()) {
@@ -147,9 +173,8 @@ int main(int argc, char **argv) {
       continue;
 
     try {
-      SAM3TrackerPointsInput sam3_tracker_input(state.committed_pts,
-                                                state.committed_lbl,
-                                                state.image_size);
+      SAM3TrackerPointsInput sam3_tracker_input(
+          state.committed_pts, state.committed_lbl, state.image_size);
       state.last_labels =
           tracker.interactive_segmentation(image, sam3_tracker_input);
     } catch (const std::exception &e) {

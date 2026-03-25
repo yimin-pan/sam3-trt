@@ -2,6 +2,42 @@
 
 __device__ float sigmoidf(float x) { return 1.0f / (1.0f + expf(-x)); }
 
+__device__ float bilinear_interpolate_logit(const float *mask, int mask_width,
+                                            int mask_height, int x, int y,
+                                            int result_width,
+                                            int result_height) {
+  const float src_x =
+      ((static_cast<float>(x) + 0.5f) * static_cast<float>(mask_width) /
+       static_cast<float>(result_width)) -
+      0.5f;
+  const float src_y =
+      ((static_cast<float>(y) + 0.5f) * static_cast<float>(mask_height) /
+       static_cast<float>(result_height)) -
+      0.5f;
+
+  const float sx =
+      fminf(fmaxf(src_x, 0.0f), static_cast<float>(mask_width - 1));
+  const float sy =
+      fminf(fmaxf(src_y, 0.0f), static_cast<float>(mask_height - 1));
+
+  const int x0 = static_cast<int>(floorf(sx));
+  const int y0 = static_cast<int>(floorf(sy));
+  const int x1 = min(x0 + 1, mask_width - 1);
+  const int y1 = min(y0 + 1, mask_height - 1);
+
+  const float dx = sx - static_cast<float>(x0);
+  const float dy = sy - static_cast<float>(y0);
+
+  const float v00 = mask[y0 * mask_width + x0];
+  const float v01 = mask[y0 * mask_width + x1];
+  const float v10 = mask[y1 * mask_width + x0];
+  const float v11 = mask[y1 * mask_width + x1];
+
+  const float top = v00 + dx * (v01 - v00);
+  const float bottom = v10 + dx * (v11 - v10);
+  return top + dy * (bottom - top);
+}
+
 __global__ void preprocess(uint8_t *src, float *dst, int src_width,
                            int src_height, int src_channels) {
   int dstX = blockIdx.x * blockDim.x + threadIdx.x;
@@ -60,12 +96,9 @@ __global__ void postprocess_semantic_segmentation(
   int y = blockIdx.y * blockDim.y + threadIdx.y;
   if (x >= result_width || y >= result_height)
     return;
-  int mask_loc_x = x * mask_width / result_width;
-  mask_loc_x = min(mask_loc_x, mask_width - 1);
-  int mask_loc_y = y * mask_height / result_height;
-  mask_loc_y = min(mask_loc_y, mask_height - 1);
-  int mask_loc = mask_loc_y * mask_width + mask_loc_x;
-  float prob = sigmoidf(mask[mask_loc]);
+  const float logit = bilinear_interpolate_logit(
+      mask, mask_width, mask_height, x, y, result_width, result_height);
+  float prob = sigmoidf(logit);
   result[y * result_width + x] = (prob > mask_threshold)
                                      ? static_cast<uint8_t>(255)
                                      : static_cast<uint8_t>(0);
@@ -74,27 +107,27 @@ __global__ void postprocess_semantic_segmentation(
 __global__ void postprocess_instance_segmentation(
     uint8_t *__restrict__ label_map, const float *__restrict__ mask_logits,
     const float *__restrict__ mask_score_logits,
-    const float *__restrict__ batch_presence_logits, int mask_width,
-    int mask_height, int batch_idx, float score_threshold,
-    float mask_threshold) {
+    const float *__restrict__ batch_presence_logits, int result_width,
+    int result_height, int mask_width, int mask_height,
+    float score_threshold, float mask_threshold) {
   int x = blockIdx.x * blockDim.x + threadIdx.x;
   int y = blockIdx.y * blockDim.y + threadIdx.y;
-  if (x >= mask_width || y >= mask_height)
+  if (x >= result_width || y >= result_height)
     return;
   const int hw = mask_width * mask_height;
-  const int pixel_idx = y * mask_width + x;
-  const int batch_stride = SAM3_NUM_MASKS * hw;
-
+  const int pixel_idx = y * result_width + x;
   uint8_t label = 0;
   for (int mask_idx = 0; mask_idx < SAM3_NUM_MASKS; ++mask_idx) {
-    int score_idx = batch_idx * SAM3_NUM_MASKS + mask_idx;
+    int score_idx = mask_idx;
     float mask_score = sigmoidf(mask_score_logits[score_idx]);
-    float batch_score = sigmoidf(batch_presence_logits[batch_idx]);
+    float batch_score = sigmoidf(batch_presence_logits[0]);
     float score = mask_score * batch_score;
     if (score < score_threshold)
       continue;
-    const int mask_loc = batch_idx * batch_stride + mask_idx * hw + pixel_idx;
-    float prob = sigmoidf(mask_logits[mask_loc]);
+    const float *mask = mask_logits + mask_idx * hw;
+    const float logit = bilinear_interpolate_logit(
+        mask, mask_width, mask_height, x, y, result_width, result_height);
+    float prob = sigmoidf(logit);
     if (prob < mask_threshold)
       continue;
     label = static_cast<uint8_t>(mask_idx + 1);
@@ -104,24 +137,37 @@ __global__ void postprocess_instance_segmentation(
 }
 
 __global__ void postprocess_interactive_segmentation(
-    uint8_t *__restrict__ label_map, const float *__restrict__ mask_logits,
-    int mask_width, int mask_height, int batch_idx, int num_masks,
+    uint8_t *__restrict__ label_map, const float *__restrict__ pred_masks,
+    const float *__restrict__ iou_scores, int result_width, int result_height,
+    int mask_width, int mask_height, int num_objects, int num_masks,
     float mask_threshold) {
   int x = blockIdx.x * blockDim.x + threadIdx.x;
   int y = blockIdx.y * blockDim.y + threadIdx.y;
-  if (x >= mask_width || y >= mask_height)
+  if (x >= result_width || y >= result_height)
     return;
   const int hw = mask_width * mask_height;
-  const int pixel_idx = y * mask_width + x;
-  const int batch_stride = num_masks * hw;
-
+  const int pixel_idx = y * result_width + x;
+  const int per_object_mask_stride = num_masks * hw;
   uint8_t label = 0;
-  for (int mask_idx = 0; mask_idx < num_masks; ++mask_idx) {
-    const int mask_loc = batch_idx * batch_stride + mask_idx * hw + pixel_idx;
-    float prob = sigmoidf(mask_logits[mask_loc]);
+  for (int obj_idx = 0; obj_idx < num_objects; ++obj_idx) {
+    const float *obj_iou = iou_scores + obj_idx * num_masks;
+    int best_mask_idx = 0;
+    float best_iou = obj_iou[0];
+    for (int m = 1; m < num_masks; ++m) {
+      if (obj_iou[m] > best_iou) {
+        best_iou = obj_iou[m];
+        best_mask_idx = m;
+      }
+    }
+
+    const float *mask =
+        pred_masks + obj_idx * per_object_mask_stride + best_mask_idx * hw;
+    const float logit = bilinear_interpolate_logit(
+        mask, mask_width, mask_height, x, y, result_width, result_height);
+    float prob = sigmoidf(logit);
     if (prob < mask_threshold)
       continue;
-    label = static_cast<uint8_t>(mask_idx + 1);
+    label = static_cast<uint8_t>(obj_idx + 1);
     break;
   }
   label_map[pixel_idx] = label;

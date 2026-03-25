@@ -40,9 +40,6 @@ static SAM3_UNUSED void cuda_check(cudaError_t err, const char *msg) {
   }
 }
 
-#define BATCH_SIZE 1
-#define BATCH_IDX 0
-
 const static std::map<nvinfer1::DataType, size_t> NV_DTYPE_TO_SIZE = {
     {nvinfer1::DataType::kFLOAT, 4}, {nvinfer1::DataType::kHALF, 2},
     {nvinfer1::DataType::kINT8, 1},  {nvinfer1::DataType::kINT32, 4},

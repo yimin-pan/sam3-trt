@@ -159,8 +159,11 @@ size_t SAM3::tensor_nbytes_(const std::string &name, const nvinfer1::Dims &dims,
       return dtype_bytes * SAM3_TRACKER_MAX_OBJECTS * SAM3_TRACKER_MAX_POINTS;
     }
     if (name == "pred_masks") {
-      return dtype_bytes * SAM3_TRACKER_MAX_OBJECTS * SAM3_OUTMASK_WIDTH *
-             SAM3_OUTMASK_HEIGHT;
+      return dtype_bytes * SAM3_TRACKER_MAX_OBJECTS * SAM3_TRACKER_NUM_MASK *
+             SAM3_OUTMASK_WIDTH * SAM3_OUTMASK_HEIGHT;
+    }
+    if (name == "iou_scores") {
+      return dtype_bytes * SAM3_TRACKER_MAX_OBJECTS * SAM3_TRACKER_NUM_MASK;
     }
   }
 

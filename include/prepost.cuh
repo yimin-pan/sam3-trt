@@ -15,6 +15,7 @@
 #define SAM3_INPUT_HEIGHT 1008
 #define SAM3_OUTMASK_WIDTH 288
 #define SAM3_OUTMASK_HEIGHT 288
+#define SAM3_TRACKER_NUM_MASK 3
 #define SAM3_TRACKER_MAX_OBJECTS 32
 #define SAM3_TRACKER_MAX_POINTS 32
 
@@ -35,13 +36,14 @@ __global__ void postprocess_semantic_segmentation(
 __global__ void postprocess_instance_segmentation(
     uint8_t *__restrict__ label_map, const float *__restrict__ mask_logits,
     const float *__restrict__ mask_score_logits,
-    const float *__restrict__ batch_presence_logits, int mask_width,
-    int mask_height, int batch_idx, float score_threshold,
-    float mask_threshold);
+    const float *__restrict__ batch_presence_logits, int result_width,
+    int result_height, int mask_width, int mask_height,
+    float score_threshold, float mask_threshold);
 
-/** Tracker / interactive: pred_masks (B, n, H, W); lowest qualifying mask index
- * wins. Labels 0..num_masks. */
+/** Tracker / interactive: pred_masks (B, n_obj, n_mask, H, W). For each object,
+ * choose argmax over iou_scores mask channel, then apply threshold. */
 __global__ void postprocess_interactive_segmentation(
-    uint8_t *__restrict__ label_map, const float *__restrict__ mask_logits,
-    int mask_width, int mask_height, int batch_idx, int num_masks,
+    uint8_t *__restrict__ label_map, const float *__restrict__ pred_masks,
+    const float *__restrict__ iou_scores, int result_width, int result_height,
+    int mask_width, int mask_height, int num_objects, int num_masks,
     float mask_threshold);

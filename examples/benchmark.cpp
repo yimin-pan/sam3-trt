@@ -8,6 +8,7 @@
 #include <opencv2/imgcodecs.hpp>
 
 #include "sam3_pcs.cuh"
+#include "sam3_tracker.cuh"
 #include "utils.h"
 
 namespace {
@@ -63,6 +64,11 @@ int main(int argc, char **argv) {
       (argc >= 3) ? std::string(argv[2]) : SAM3_DEFAULT_PLAN_PATH;
   std::string sam3_prompt_path =
       (argc >= 4) ? std::string(argv[3]) : SAM3_DEFAULT_PROMPT_PATH;
+  std::string tracker_box_trt_path =
+      (argc >= 5) ? std::string(argv[4]) : SAM3_TRACKER_BOX_DEFAULT_PLAN_PATH;
+  std::string tracker_points_trt_path = (argc >= 6)
+                                            ? std::string(argv[5])
+                                            : SAM3_TRACKER_POINTS_DEFAULT_PLAN_PATH;
 
   // load image
   std::cout << "Loading image: " << image_path << std::endl;
@@ -115,6 +121,56 @@ int main(int argc, char **argv) {
   }
   Stats semantic_stats = compute_stats(semantic_times_ms);
   print_stats("Semantic segmentation", semantic_stats);
+
+  // Benchmark interactive box segmentation (single center box).
+  std::cout << "Loading tracker box engine: " << tracker_box_trt_path
+            << std::endl;
+  SAM3TrackerBox tracker_box(tracker_box_trt_path);
+  const int box_w = image.cols / 2;
+  const int box_h = image.rows / 2;
+  const cv::Rect center_box((image.cols - box_w) / 2, (image.rows - box_h) / 2,
+                            box_w, box_h);
+  const SAM3TrackerBoxInput box_input(center_box, image.size());
+
+  std::cout << "Benchmarking interactive box segmentation..." << std::endl;
+  (void)tracker_box.interactive_segmentation(image, box_input);
+  std::vector<double> box_times_ms;
+  box_times_ms.reserve(kNumRuns);
+  for (int i = 0; i < kNumRuns; ++i) {
+    auto t0 = std::chrono::high_resolution_clock::now();
+    (void)tracker_box.interactive_segmentation(image, box_input);
+    auto t1 = std::chrono::high_resolution_clock::now();
+    box_times_ms.push_back(
+        1e-6 * static_cast<double>(
+                   std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0)
+                       .count()));
+  }
+  Stats box_stats = compute_stats(box_times_ms);
+  print_stats("Interactive box segmentation", box_stats);
+
+  // Benchmark interactive points segmentation (single center positive point).
+  std::cout << "Loading tracker points engine: " << tracker_points_trt_path
+            << std::endl;
+  SAM3TrackerPoints tracker_points(tracker_points_trt_path);
+  const cv::Point2f center_point(static_cast<float>(image.cols) * 0.5f,
+                                 static_cast<float>(image.rows) * 0.5f);
+  const SAM3TrackerPointsInput points_input(center_point, image.size(), 1);
+
+  std::cout << "Benchmarking interactive points segmentation..." << std::endl;
+  (void)tracker_points.interactive_segmentation(image, points_input);
+  std::vector<double> points_times_ms;
+  points_times_ms.reserve(kNumRuns);
+  for (int i = 0; i < kNumRuns; ++i) {
+    auto t0 = std::chrono::high_resolution_clock::now();
+    (void)tracker_points.interactive_segmentation(image, points_input);
+    auto t1 = std::chrono::high_resolution_clock::now();
+    points_times_ms.push_back(
+        1e-6 * static_cast<double>(
+                   std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0)
+                       .count()));
+  }
+  Stats points_stats = compute_stats(points_times_ms);
+  print_stats("Interactive points segmentation", points_stats);
 
   return 0;
 }

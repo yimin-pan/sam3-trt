@@ -95,9 +95,9 @@ Export ONNX and build the `.plan` file **once** (or when you change the model / 
 Use a Python environment with the [project dependencies](#python-setup) installed (e.g. after `pip install .`, or with `conda activate sam3` if you use the optional Conda env).
 
 ```bash
-python scripts/sam3_pcs_onnx_export.py --prompt "cat"
-python scripts/sam3_tracker_box_onnx_export.py
-python scripts/sam3_tracker_points_onnx_export.py
+python scripts/export_sam3_pcs_onnx.py --prompt "cat"
+python scripts/export_sam3_tracker_box_onnx.py
+python scripts/export_sam3_tracker_points_onnx.py
 ```
 
 This writes **`exports/sam3_pcs/onnx/model.onnx`** by default. The `--prompt` is also exported to **`exports/sam3_pcs/prompts/<prompt>.txt`**.
@@ -215,4 +215,4 @@ TensorRT is built against specific CUDA (and cuDNN) versions. Using a mismatched
 
 # Acknowledgments
 
-This project is built on top of [SAM3-TensorRT](https://github.com/dataplayer12/SAM3-TensorRT). Many thanks to [dataplayer12](https://github.com/dataplayer12) and all contributors for the TensorRT engine workflow, C++/CUDA inference library, and ONNX export tooling for Meta AI’s Segment Anything 3 model.
+This project takes as reference [SAM3-TensorRT](https://github.com/dataplayer12/SAM3-TensorRT). Many thanks to [dataplayer12](https://github.com/dataplayer12) and all contributors for this great project.

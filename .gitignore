@@ -6,6 +6,8 @@ cmake-build-*/
 *.user
 *.suo
 *.sln.docstates
+__pycache__/
+*.egg-info/
 
 # CMake
 CMakeCache.txt
@@ -57,7 +59,6 @@ core
 core.*
 
 # Dependencies
-src/sam3_tensorrt.egg-info/
 vendor/
 third_party/build/
 opencv/

@@ -22,7 +22,7 @@ class OnnxWrapper(torch.nn.Module):
             input_points=input_points,
             input_labels=input_labels,
         )
-        return outputs.pred_masks[:, :, 0]
+        return outputs.pred_masks, outputs.iou_scores
 
 
 def parse_args():
@@ -68,7 +68,7 @@ if __name__ == "__main__":
         (pixel_values, input_points, input_labels),
         args.onnx_save_path,
         input_names=["pixel_values", "input_points", "input_labels"],
-        output_names=["pred_masks"],
+        output_names=["pred_masks", "iou_scores"],
         dynamo=True,
         dynamic_shapes={
             "pixel_values": None,

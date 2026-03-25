@@ -40,19 +40,17 @@ cv::Mat SAM3PCS::instance_segmentation(const cv::Mat &input_image,
     throw std::runtime_error("instance_segmentation: received empty image.");
   }
 
+  // Prepare input
   preprocess_input_image_(input_image);
-
-  // Save prompt in trt input buffers
   set_prompt(prompt);
 
   // Run inference
   trt_ctx_->enqueueV3(sam3_stream_);
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync after enqueue");
 
-  // Postprocess output: uint8 label map (ids 1..SAM3_NUM_MASKS), lowest mask
-  // index wins per pixel
-  const int W = SAM3_OUTMASK_WIDTH;
-  const int H = SAM3_OUTMASK_HEIGHT;
+  // Postprocess output: uint8 label map (ids 1..SAM3_NUM_MASKS)
+  const int W = input_image.cols;
+  const int H = input_image.rows;
   const size_t label_bytes =
       static_cast<size_t>(W) * static_cast<size_t>(H) * sizeof(uint8_t);
   uint8_t *label_map_device = nullptr;
@@ -67,17 +65,16 @@ cv::Mat SAM3PCS::instance_segmentation(const cv::Mat &input_image,
       static_cast<const float *>(trt_output_buffers_map_["pred_masks"]),
       static_cast<const float *>(trt_output_buffers_map_["pred_logits"]),
       static_cast<const float *>(trt_output_buffers_map_["presence_logits"]), W,
-      H, BATCH_IDX, score_threshold_, mask_threshold_);
+      H, SAM3_OUTMASK_WIDTH, SAM3_OUTMASK_HEIGHT, score_threshold_,
+      mask_threshold_);
 
+  // Copy output to host and return
   cv::Mat label_map_cv(H, W, CV_8UC1);
   cuda_check(cudaMemcpyAsync(label_map_cv.data, label_map_device, label_bytes,
                              cudaMemcpyDeviceToHost, sam3_stream_),
              "memcpy label_map_device -> host");
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync get_instance_masks");
   cudaFree(label_map_device);
-  cv::resize(label_map_cv, label_map_cv,
-             cv::Size(input_image.cols, input_image.rows), 0, 0,
-             cv::INTER_NEAREST);
   return label_map_cv;
 }
 
@@ -87,16 +84,15 @@ cv::Mat SAM3PCS::semantic_segmentation(const cv::Mat &input_image,
     throw std::runtime_error("semantic_segmentation: received empty image.");
   }
 
+  // Prepare input
   preprocess_input_image_(input_image);
-
-  // Save prompt in trt input buffers
   set_prompt(prompt);
 
   // Run inference
   trt_ctx_->enqueueV3(sam3_stream_);
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync after enqueue");
 
-  // Postprocess output
+  // Postprocess output: uint8 semantic map (0 or 255)
   const int W = input_image.cols;
   const int H = input_image.rows;
   const size_t out_bytes = static_cast<size_t>(W) * static_cast<size_t>(H);
@@ -113,12 +109,12 @@ cv::Mat SAM3PCS::semantic_segmentation(const cv::Mat &input_image,
       SAM3_OUTMASK_WIDTH, SAM3_OUTMASK_HEIGHT, mask_threshold_);
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync semantic kernel");
 
-  cv::Mat result(H, W, CV_8UC1);
-  cuda_check(cudaMemcpyAsync(result.data, semantic_gpu, out_bytes,
+  // Copy output to host and return
+  cv::Mat mask_cv(H, W, CV_8UC1);
+  cuda_check(cudaMemcpyAsync(mask_cv.data, semantic_gpu, out_bytes,
                              cudaMemcpyDeviceToHost, sam3_stream_),
              "memcpy semantic to host");
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync memcpy");
   cuda_check(cudaFree(semantic_gpu), "cudaFree semantic output");
-
-  return result.clone();
+  return mask_cv;
 }
