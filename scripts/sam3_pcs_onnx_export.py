@@ -34,12 +34,12 @@ def parse_args():
     parser.add_argument(
         "--onnx_save_path",
         type=str,
-        default="exports/sam3/onnx/model.onnx",
+        default="exports/sam3_pcs/onnx/model.onnx",
     )
     parser.add_argument(
         "--prompt_save_dir",
         type=str,
-        default="exports/sam3/prompts",
+        default="exports/sam3_pcs/prompts",
         help="Directory for .txt outputs (relative to repo root, or absolute).",
     )
     return parser.parse_args()

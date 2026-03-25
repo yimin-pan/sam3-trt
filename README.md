@@ -95,19 +95,19 @@ Export ONNX and build the `.plan` file **once** (or when you change the model / 
 Use a Python environment with the [project dependencies](#python-setup) installed (e.g. after `pip install .`, or with `conda activate sam3` if you use the optional Conda env).
 
 ```bash
-python scripts/sam3_onnx_export.py --prompt "cat"
+python scripts/sam3_pcs_onnx_export.py --prompt "cat"
 python scripts/sam3_tracker_box_onnx_export.py
 python scripts/sam3_tracker_points_onnx_export.py
 ```
 
-This writes **`exports/sam3/onnx/sam3.onnx`** by default. The `--prompt` is also exported to **`exports/sam3/prompts/<prompt>.txt`**.
+This writes **`exports/sam3_pcs/onnx/model.onnx`** by default. The `--prompt` is also exported to **`exports/sam3_pcs/prompts/<prompt>.txt`**.
 
 ## 2. Build TensorRT engine
 
 **Linux:**
 ```bash
-trtexec --onnx=exports/sam3/onnx/model.onnx \
-        --saveEngine=exports/sam3/trt/model.plan \
+trtexec --onnx=exports/sam3_pcs/onnx/model.onnx \
+        --saveEngine=exports/sam3_pcs/trt/model.plan \
         --fp16 --verbose
 trtexec --onnx=exports/sam3_tracker_box/onnx/model.onnx \
         --saveEngine=exports/sam3_tracker_box/trt/model.plan \
@@ -136,7 +136,7 @@ At inference time the network expects **`input_ids`** and **`attention_mask`** (
 - **Line 1:** space-separated `input_ids` (from the processor; typically `int64`)
 - **Line 2:** space-separated `attention_mask`
 
-Files are stored under **`exports/sam3/prompts/`** by default, named **`<prompt>.txt`** (the stem is the short prompt label, e.g. `cat` → `sam3/prompts/cat.txt`).
+Files are stored under **`exports/sam3_pcs/prompts/`** by default, named **`<prompt>.txt`** (the stem is the short prompt label, e.g. `cat` → `sam3_pcs/prompts/cat.txt`).
 
 ```bash
 python scripts/sam3_generate_text_prompt.py --prompt "cat"
@@ -146,7 +146,7 @@ python scripts/sam3_generate_text_prompt.py --prompt "cat"
 
 # Build and run (C++ examples)
 
-After completing [C++ setup](#c-setup), [exporting ONNX and building the engine](#onnx-and-tensorrt-engine-one-time), and placing at least one prompt file under `sam3/prompts/`, build from the repo root.
+After completing [C++ setup](#c-setup), [exporting ONNX and building the engine](#onnx-and-tensorrt-engine-one-time), and placing at least one prompt file under `sam3_pcs/prompts/`, build from the repo root.
 
 Example and benchmark **sources** live under `examples/`; the CUDA library sources stay under `src/`.
 
@@ -174,8 +174,8 @@ Executables are written into `build/` on Linux, and into `build/Release/` on Win
 All arguments are optional; CMake bakes in absolute defaults to the **repository** at configure time:
 
 - **`image_path`** — Input image. Default: `assets/example.png`.
-- **`sam3_trt_path`** — TensorRT engine (`.plan`). Default: `sam3/trt/sam3_fp16.plan`.
-- **`prompt_txt_path`** — Prompt file from `sam3_generate_text_prompt.py` (two lines: `input_ids`, then `attention_mask`). Default: `sam3/prompts/cat.txt`.
+- **`sam3_trt_path`** — TensorRT engine (`.plan`). Default: `sam3_pcs/trt/model.plan`.
+- **`prompt_txt_path`** — Prompt file from `sam3_generate_text_prompt.py` (two lines: `input_ids`, then `attention_mask`). Default: `sam3_pcs/prompts/cat.txt`.
 
 **Linux:**
 ```bash

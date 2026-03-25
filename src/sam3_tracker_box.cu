@@ -83,7 +83,8 @@ SAM3TrackerBoxInput::SAM3TrackerBoxInput(
   }
 }
 
-SAM3TrackerBox::SAM3TrackerBox(const std::string &engine_path, float mask_threshold)
+SAM3TrackerBox::SAM3TrackerBox(const std::string &engine_path,
+                               float mask_threshold)
     : SAM3TrackerBase(engine_path, mask_threshold) {}
 
 void SAM3TrackerBox::set_tracker_input_(const SAM3TrackerBoxInput &box_input) {
@@ -101,9 +102,10 @@ void SAM3TrackerBox::set_tracker_input_(const SAM3TrackerBoxInput &box_input) {
   }
 }
 
-cv::Mat SAM3TrackerBox::interactive_segmentation(
-    const cv::Mat &input_image, const SAM3TrackerBoxInput &box_input) {
+cv::Mat
+SAM3TrackerBox::interactive_segmentation(const cv::Mat &input_image,
+                                         const SAM3TrackerBoxInput &box_input) {
   preprocess_input_image_(input_image);
   set_tracker_input_(box_input);
-  return run_and_postprocess_(input_image, box_input.n());
+  return inference(input_image, box_input.n());
 }

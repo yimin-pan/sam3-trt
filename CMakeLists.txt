@@ -12,10 +12,10 @@ set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 set(CMAKE_CUDA_ARCHITECTURES "87;120")
 
 # Default TensorRT plan path and default image path
-set(SAM3_DEFAULT_PLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3/trt/model.plan")
+set(SAM3_DEFAULT_PLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3_pcs/trt/model.plan")
 set(SAM3_TRACKER_BOX_DEFAULT_PLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3_tracker_box/trt/model.plan")
 set(SAM3_TRACKER_POINTS_DEFAULT_PLAN_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3_tracker_points/trt/model.plan")
-set(SAM3_DEFAULT_PROMPT_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3/prompts/cat.txt")
+set(SAM3_DEFAULT_PROMPT_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3_pcs/prompts/cat.txt")
 set(DEFAULT_IMAGE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/example.png")
 
 # Dependencies
@@ -88,8 +88,21 @@ set_target_properties(sam3_prepost PROPERTIES
 target_include_directories(sam3_prepost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(sam3_prepost PRIVATE CUDA::cudart)
 
+# Shared TensorRT/CUDA runtime base used by SAM3 and SAM3 tracker.
+add_library(sam3_trt_base STATIC src/sam3.cu)
+set_target_properties(sam3_trt_base PROPERTIES
+  CUDA_SEPARABLE_COMPILATION ON
+  POSITION_INDEPENDENT_CODE ON
+)
+target_include_directories(sam3_trt_base PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(sam3_trt_base SYSTEM PRIVATE
+  ${OpenCV_INCLUDE_DIRS}
+  ${TENSORRT_INCLUDE_DIR}
+)
+target_link_libraries(sam3_trt_base PRIVATE CUDA::cudart ${TENSORRT_NVINFER_LIB} ${OpenCV_LIBRARIES})
+
 # sam3_trt library (SHARED on all platforms; on Windows we export symbols so the import .lib is created)
-add_library(sam3_trt SHARED src/sam3.cu)
+add_library(sam3_trt SHARED src/sam3_pcs.cu)
 set_target_properties(sam3_trt PROPERTIES
   CUDA_SEPARABLE_COMPILATION ON
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
@@ -104,7 +117,7 @@ target_include_directories(sam3_trt SYSTEM PRIVATE
   ${OpenCV_INCLUDE_DIRS}
   ${TENSORRT_INCLUDE_DIR}
 )
-target_link_libraries(sam3_trt PRIVATE sam3_prepost)
+target_link_libraries(sam3_trt PRIVATE sam3_prepost sam3_trt_base)
 target_link_libraries(sam3_trt PUBLIC
   CUDA::cudart
   ${TENSORRT_NVINFER_LIB}
@@ -135,7 +148,7 @@ target_include_directories(sam3_tracker_trt SYSTEM PRIVATE
   ${OpenCV_INCLUDE_DIRS}
   ${TENSORRT_INCLUDE_DIR}
 )
-target_link_libraries(sam3_tracker_trt PRIVATE sam3_prepost)
+target_link_libraries(sam3_tracker_trt PRIVATE sam3_prepost sam3_trt_base)
 target_link_libraries(sam3_tracker_trt PUBLIC
   CUDA::cudart
   ${TENSORRT_NVINFER_LIB}
@@ -295,6 +308,7 @@ endif()
 install(FILES
   include/utils.h
   include/sam3.cuh
+  include/sam3_pcs.cuh
   include/prepost.cuh
   include/sam3_tracker.cuh
   include/sam3_tracker_base.cuh

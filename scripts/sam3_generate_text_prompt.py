@@ -14,7 +14,7 @@ def parse_args():
     parser.add_argument(
         "--prompt_save_dir",
         type=str,
-        default="exports/sam3/prompts",
+        default="exports/sam3_pcs/prompts",
         help="Directory for .txt outputs (relative to repo root, or absolute).",
     )
     return parser.parse_args()

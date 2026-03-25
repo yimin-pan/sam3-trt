@@ -73,7 +73,8 @@ SAM3TrackerPointsInput::SAM3TrackerPointsInput(size_t n_points_objects,
   if (points_n_ == 0 || points_m_ == 0) {
     throw std::invalid_argument("points input must contain at least one point");
   }
-  if (points_n_ > SAM3_TRACKER_MAX_OBJECTS || points_m_ > SAM3_TRACKER_MAX_POINTS) {
+  if (points_n_ > SAM3_TRACKER_MAX_OBJECTS ||
+      points_m_ > SAM3_TRACKER_MAX_POINTS) {
     throw std::invalid_argument("N or M exceeds tracker engine limits");
   }
 }
@@ -82,7 +83,8 @@ SAM3TrackerPointsInput::SAM3TrackerPointsInput(const cv::Point2f &point_xy,
                                                const cv::Size &image_size,
                                                int64_t label)
     : SAM3TrackerPointsInput(
-          1, 1, [&]() {
+          1, 1,
+          [&]() {
             std::vector<float> points;
             const auto [sx, sy] =
                 scale_xy(static_cast<size_t>(image_size.width),
@@ -97,7 +99,8 @@ SAM3TrackerPointsInput::SAM3TrackerPointsInput(
     const std::vector<float> &point_xy, size_t image_width, size_t image_height,
     int64_t label)
     : SAM3TrackerPointsInput(
-          1, 1, [&]() {
+          1, 1,
+          [&]() {
             if (point_xy.size() != 2) {
               throw std::invalid_argument(
                   "Point vector must have exactly 2 values: [x,y]");
@@ -111,10 +114,11 @@ SAM3TrackerPointsInput::SAM3TrackerPointsInput(
           {label}) {}
 
 SAM3TrackerPointsInput::SAM3TrackerPointsInput(
-    const std::vector<cv::Point2f> &points_xy, const std::vector<int64_t> &labels,
-    const cv::Size &image_size)
+    const std::vector<cv::Point2f> &points_xy,
+    const std::vector<int64_t> &labels, const cv::Size &image_size)
     : SAM3TrackerPointsInput(
-          1, points_xy.size(), [&]() {
+          1, points_xy.size(),
+          [&]() {
             if (points_xy.empty()) {
               throw std::invalid_argument("points_xy must not be empty");
             }
@@ -136,7 +140,8 @@ SAM3TrackerPointsInput::SAM3TrackerPointsInput(
     const std::vector<std::vector<float>> &points_xy,
     const std::vector<int64_t> &labels, size_t image_width, size_t image_height)
     : SAM3TrackerPointsInput(
-          1, points_xy.size(), [&]() {
+          1, points_xy.size(),
+          [&]() {
             if (points_xy.empty()) {
               throw std::invalid_argument("points_xy must not be empty");
             }
@@ -159,7 +164,8 @@ SAM3TrackerPointsInput::SAM3TrackerPointsInput(
     const cv::Size &image_size)
     : SAM3TrackerPointsInput(
           multi_object_shape(points_per_object, labels_per_object).first,
-          multi_object_shape(points_per_object, labels_per_object).second, [&]() {
+          multi_object_shape(points_per_object, labels_per_object).second,
+          [&]() {
             std::vector<float> points;
             const auto [n, p] =
                 multi_object_shape(points_per_object, labels_per_object);
@@ -206,10 +212,10 @@ void SAM3TrackerPoints::set_tracker_input_(
   trt_ctx_->setInputShape("input_labels", trt_input_dims_map_["input_labels"]);
 
   if (is_zerocopy_) {
-    std::memcpy(trt_host_buffers_map_["input_points"], points_input.points_data(),
-                points_input.points_bytes());
-    std::memcpy(trt_host_buffers_map_["input_labels"], points_input.labels_data(),
-                points_input.labels_bytes());
+    std::memcpy(trt_host_buffers_map_["input_points"],
+                points_input.points_data(), points_input.points_bytes());
+    std::memcpy(trt_host_buffers_map_["input_labels"],
+                points_input.labels_data(), points_input.labels_bytes());
   } else {
     cuda_check(cudaMemcpyAsync(trt_input_buffers_map_["input_points"],
                                points_input.points_data(),
@@ -228,5 +234,5 @@ cv::Mat SAM3TrackerPoints::interactive_segmentation(
     const cv::Mat &input_image, const SAM3TrackerPointsInput &points_input) {
   preprocess_input_image_(input_image);
   set_tracker_input_(points_input);
-  return run_and_postprocess_(input_image, points_input.n());
+  return inference(input_image, points_input.n());
 }

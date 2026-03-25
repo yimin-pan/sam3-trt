@@ -10,10 +10,9 @@
 #define SAM3_API
 #endif
 
-#define SAM3_PROMPT_EMBEDDING_DIM 32
-
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -61,73 +60,34 @@ public:
 };
 inline TRTLogger trt_logger{};
 
-struct SAM3Prompt {
-  std::vector<int64_t> input_ids;
-  std::vector<int64_t> attention_mask;
-  std::string prompt;
-
-  SAM3Prompt(const std::string &file_path) {
-    prompt = std::filesystem::path(file_path).stem().string();
-    std::ifstream in(file_path);
-    if (!in)
-      throw std::runtime_error("SAM3Prompt: cannot open " + file_path);
-
-    auto read_int64_line = [](std::istream &is) -> std::vector<int64_t> {
-      std::string line;
-      if (!std::getline(is, line))
-        throw std::runtime_error("SAM3Prompt: expected a line of integers");
-      std::vector<int64_t> out;
-      std::istringstream line_in(line);
-      int64_t v;
-      while (line_in >> v)
-        out.push_back(v);
-      if (out.empty())
-        throw std::runtime_error("SAM3Prompt: empty integer line");
-      return out;
-    };
-
-    input_ids = read_int64_line(in);
-    attention_mask = read_int64_line(in);
-    if (input_ids.size() != SAM3_PROMPT_EMBEDDING_DIM)
-      throw std::runtime_error("SAM3Prompt: input_ids length must be " +
-                               std::to_string(SAM3_PROMPT_EMBEDDING_DIM));
-    if (attention_mask.size() != SAM3_PROMPT_EMBEDDING_DIM)
-      throw std::runtime_error("SAM3Prompt: attention_mask length must be " +
-                               std::to_string(SAM3_PROMPT_EMBEDDING_DIM));
-  }
-};
-
-class SAM3_API SAM3 {
+class SAM3 {
 public:
-  SAM3(const std::string &engine_path, float score_threshold = 0.5f,
-       float mask_threshold = 0.5f);
-  ~SAM3();
-  cv::Mat instance_segmentation(const cv::Mat &input, const SAM3Prompt &prompt);
-  cv::Mat semantic_segmentation(const cv::Mat &input, const SAM3Prompt &prompt);
+  explicit SAM3(const std::string &engine_path);
+  virtual ~SAM3();
 
-private:
+protected:
   void allocate_io_buffers_();
   void load_engine_();
   void ensure_image_buffers_(int height, int width, int channels);
   void pin_image_buffers_(int height, int width, int channels);
   void unpin_image_buffers_();
-  void set_prompt(const SAM3Prompt &prompt);
+  void preprocess_input_image_(const cv::Mat &input_image);
 
-  const float mask_threshold_, score_threshold_;
+  virtual size_t tensor_nbytes_(const std::string &name, const nvinfer1::Dims &dims,
+                                size_t dtype_bytes) const;
+
   size_t pinned_image_witdth_{0}, pinned_image_height_{0},
       pinned_image_channels_{3}, pinned_image_bytes_{0};
   uint8_t *pinned_image_host_ptr_{nullptr}, *pinned_image_device_ptr_{nullptr};
-  std::string prompt_;
 
-  // cuda variables
   bool is_zerocopy_;
   cudaStream_t sam3_stream_;
   dim3 bsize_ = {16, 16, 1};
   dim3 gsize_;
 
-  // trt variables
   std::map<std::string, void *> trt_input_buffers_map_, trt_output_buffers_map_,
       trt_host_buffers_map_;
+  std::map<std::string, nvinfer1::Dims> trt_input_dims_map_;
   const std::string engine_path_;
   std::unique_ptr<nvinfer1::IRuntime> trt_runtime_;
   std::unique_ptr<nvinfer1::ICudaEngine> trt_engine_;

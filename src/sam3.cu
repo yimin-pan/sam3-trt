@@ -1,15 +1,10 @@
 #include "sam3.cuh"
 
+#include <algorithm>
 #include <cstring>
-#include <iostream>
-#include <stdexcept>
-#include <string>
 
-SAM3::SAM3(const std::string &engine_path, float score_threshold,
-           float mask_threshold)
-    : engine_path_(engine_path), score_threshold_(score_threshold),
-      mask_threshold_(mask_threshold) {
-
+SAM3::SAM3(const std::string &engine_path)
+    : engine_path_(engine_path) {
   cuda_check(cudaStreamCreate(&sam3_stream_), "creating CUDA stream for SAM3");
 
   trt_runtime_ = std::unique_ptr<nvinfer1::IRuntime>(
@@ -44,6 +39,7 @@ SAM3::~SAM3() {
         cudaFree(p);
     }
   }
+  cudaStreamDestroy(sam3_stream_);
 }
 
 void SAM3::ensure_image_buffers_(int height, int width, int channels) {
@@ -89,48 +85,20 @@ void SAM3::pin_image_buffers_(int height, int width, int channels) {
   }
 }
 
-void SAM3::set_prompt(const SAM3Prompt &prompt) {
-  if (prompt_ == prompt.prompt)
-    return;
-  prompt_ = prompt.prompt;
-  size_t bytes = SAM3_PROMPT_EMBEDDING_DIM * sizeof(int64_t);
-  if (is_zerocopy_) {
-    std::memcpy(trt_host_buffers_map_["input_ids"], prompt.input_ids.data(),
-                bytes);
-    std::memcpy(trt_host_buffers_map_["attention_mask"],
-                prompt.attention_mask.data(), bytes);
+void SAM3::preprocess_input_image_(const cv::Mat &input_image) {
+  if (input_image.empty()) {
+    throw std::runtime_error("received empty image.");
+  }
+  ensure_image_buffers_(input_image.rows, input_image.cols, input_image.channels());
+  if (input_image.isContinuous()) {
+    std::memcpy(pinned_image_host_ptr_, input_image.data, pinned_image_bytes_);
   } else {
-    cuda_check(cudaMemcpyAsync(trt_input_buffers_map_["input_ids"],
-                               prompt.input_ids.data(), bytes,
-                               cudaMemcpyHostToDevice, sam3_stream_),
-               "async memcpy input_ids to device");
-    cuda_check(cudaMemcpyAsync(trt_input_buffers_map_["attention_mask"],
-                               prompt.attention_mask.data(), bytes,
-                               cudaMemcpyHostToDevice, sam3_stream_),
-               "async memcpy attention_mask to device");
-  }
-}
-
-cv::Mat SAM3::instance_segmentation(const cv::Mat &input_image,
-                                    const SAM3Prompt &prompt) {
-  if (input_image.empty()) {
-    throw std::runtime_error("instance_segmentation: received empty image.");
-  }
-
-  // Copy image to pinned_image_host_ptr_
-  ensure_image_buffers_(input_image.rows, input_image.cols,
-                        input_image.channels());
-  if (input_image.isContinuous())
-    std::memcpy(pinned_image_host_ptr_, input_image.data, pinned_image_bytes_);
-  else {
-    for (int y = 0; y < input_image.rows; ++y)
+    for (int y = 0; y < input_image.rows; ++y) {
       std::memcpy(pinned_image_host_ptr_ +
                       static_cast<size_t>(y) * input_image.cols * 3,
-                  input_image.ptr(y),
-                  static_cast<size_t>(input_image.cols) * 3);
+                  input_image.ptr(y), static_cast<size_t>(input_image.cols) * 3);
+    }
   }
-
-  // Preprocess image and save in trt input buffers
   gsize_.x =
       (SAM3_INPUT_WIDTH + bsize_.x - 1) / (THREAD_COARSENING_FACTOR * bsize_.x);
   gsize_.y = (SAM3_INPUT_HEIGHT + bsize_.y - 1) /
@@ -145,113 +113,6 @@ cv::Mat SAM3::instance_segmentation(const cv::Mat &input_image,
       pinned_image_device_ptr_,
       static_cast<float *>(trt_input_buffers_map_["pixel_values"]),
       input_image.cols, input_image.rows, 3);
-
-  // Save prompt in trt input buffers
-  set_prompt(prompt);
-
-  // Run inference
-  trt_ctx_->enqueueV3(sam3_stream_);
-  cuda_check(cudaStreamSynchronize(sam3_stream_), "sync after enqueue");
-
-  // Postprocess output: uint8 label map (ids 1..SAM3_NUM_MASKS), lowest mask
-  // index wins per pixel
-  const int W = SAM3_OUTMASK_WIDTH;
-  const int H = SAM3_OUTMASK_HEIGHT;
-  const size_t label_bytes =
-      static_cast<size_t>(W) * static_cast<size_t>(H) * sizeof(uint8_t);
-  uint8_t *label_map_device = nullptr;
-  cuda_check(cudaMalloc(&label_map_device, label_bytes),
-             "cudaMalloc label_map_device");
-  cuda_check(cudaMemsetAsync(label_map_device, 0, label_bytes, sam3_stream_),
-             "memset label_map_device");
-  dim3 block(16, 16, 1);
-  dim3 grid((W + block.x - 1) / block.x, (H + block.y - 1) / block.y);
-  postprocess_instance_segmentation<<<grid, block, 0, sam3_stream_>>>(
-      label_map_device,
-      static_cast<const float *>(trt_output_buffers_map_["pred_masks"]),
-      static_cast<const float *>(trt_output_buffers_map_["pred_logits"]),
-      static_cast<const float *>(trt_output_buffers_map_["presence_logits"]), W,
-      H, BATCH_IDX, score_threshold_, mask_threshold_);
-
-  cv::Mat label_map_cv(H, W, CV_8UC1);
-  cuda_check(cudaMemcpyAsync(label_map_cv.data, label_map_device, label_bytes,
-                             cudaMemcpyDeviceToHost, sam3_stream_),
-             "memcpy label_map_device -> host");
-  cuda_check(cudaStreamSynchronize(sam3_stream_), "sync get_instance_masks");
-  cudaFree(label_map_device);
-  cv::resize(label_map_cv, label_map_cv,
-             cv::Size(input_image.cols, input_image.rows), 0, 0,
-             cv::INTER_NEAREST);
-  return label_map_cv;
-}
-
-cv::Mat SAM3::semantic_segmentation(const cv::Mat &input_image,
-                                    const SAM3Prompt &prompt) {
-  if (input_image.empty()) {
-    throw std::runtime_error("semantic_segmentation: received empty image.");
-  }
-
-  // Copy image data to pinned_image_host_ptr_
-  ensure_image_buffers_(input_image.rows, input_image.cols,
-                        input_image.channels());
-  if (input_image.isContinuous())
-    std::memcpy(pinned_image_host_ptr_, input_image.data, pinned_image_bytes_);
-  else {
-    for (int y = 0; y < input_image.rows; ++y)
-      std::memcpy(pinned_image_host_ptr_ +
-                      static_cast<size_t>(y) * input_image.cols * 3,
-                  input_image.ptr(y),
-                  static_cast<size_t>(input_image.cols) * 3);
-  }
-
-  // Preprocess image and save result in trt_input_map_["pixel_values"]
-  gsize_.x =
-      (SAM3_INPUT_WIDTH + bsize_.x - 1) / (THREAD_COARSENING_FACTOR * bsize_.x);
-  gsize_.y = (SAM3_INPUT_HEIGHT + bsize_.y - 1) /
-             (THREAD_COARSENING_FACTOR * bsize_.y);
-  if (!is_zerocopy_) {
-    cuda_check(cudaMemcpyAsync(pinned_image_device_ptr_, pinned_image_host_ptr_,
-                               pinned_image_bytes_, cudaMemcpyHostToDevice,
-                               sam3_stream_),
-               "async memcpy input to device");
-  }
-  preprocess<<<gsize_, bsize_, 0, sam3_stream_>>>(
-      pinned_image_device_ptr_,
-      static_cast<float *>(trt_input_buffers_map_["pixel_values"]),
-      input_image.cols, input_image.rows, 3);
-
-  // Save prompt in trt input buffers
-  set_prompt(prompt);
-
-  // Run inference
-  trt_ctx_->enqueueV3(sam3_stream_);
-  cuda_check(cudaStreamSynchronize(sam3_stream_), "sync after enqueue");
-
-  // Postprocess output
-  const int W = input_image.cols;
-  const int H = input_image.rows;
-  const size_t out_bytes = static_cast<size_t>(W) * static_cast<size_t>(H);
-
-  uint8_t *semantic_gpu = nullptr;
-  cuda_check(cudaMalloc(&semantic_gpu, out_bytes),
-             "cudaMalloc semantic output");
-
-  dim3 block(16, 16, 1);
-  dim3 grid((W + block.x - 1) / block.x, (H + block.y - 1) / block.y);
-  postprocess_semantic_segmentation<<<grid, block, 0, sam3_stream_>>>(
-      semantic_gpu,
-      static_cast<const float *>(trt_output_buffers_map_["semantic_seg"]), W, H,
-      SAM3_OUTMASK_WIDTH, SAM3_OUTMASK_HEIGHT, mask_threshold_);
-  cuda_check(cudaStreamSynchronize(sam3_stream_), "sync semantic kernel");
-
-  cv::Mat result(H, W, CV_8UC1);
-  cuda_check(cudaMemcpyAsync(result.data, semantic_gpu, out_bytes,
-                             cudaMemcpyDeviceToHost, sam3_stream_),
-             "memcpy semantic to host");
-  cuda_check(cudaStreamSynchronize(sam3_stream_), "sync memcpy");
-  cuda_check(cudaFree(semantic_gpu), "cudaFree semantic output");
-
-  return result.clone();
 }
 
 void SAM3::load_engine_() {
@@ -272,23 +133,26 @@ void SAM3::load_engine_() {
   free((void *)engine_data);
 }
 
+size_t SAM3::tensor_nbytes_(const std::string &, const nvinfer1::Dims &dims,
+                            size_t dtype_bytes) const {
+  size_t nbytes = dtype_bytes;
+  for (int idx = 0; idx < dims.nbDims; ++idx) {
+    nbytes *= static_cast<size_t>(std::max(1, static_cast<int>(dims.d[idx])));
+  }
+  return nbytes;
+}
+
 void SAM3::allocate_io_buffers_() {
-  int nb_io = trt_engine_->getNbIOTensors();
-
-  // Allocate buffers for each input and output tensor
-  for (int io_idx = 0; io_idx <= nb_io - 1; io_idx++) {
+  const int nb_io = trt_engine_->getNbIOTensors();
+  for (int io_idx = 0; io_idx < nb_io; ++io_idx) {
     const char *name = trt_engine_->getIOTensorName(io_idx);
-    nvinfer1::TensorIOMode mode = trt_engine_->getTensorIOMode(name);
+    const nvinfer1::TensorIOMode mode = trt_engine_->getTensorIOMode(name);
 
-    // Compute size based on dtype and dims
     nvinfer1::Dims dims = trt_engine_->getTensorShape(name);
-    nvinfer1::DataType dtype = trt_engine_->getTensorDataType(name);
-    size_t nbytes = NV_DTYPE_TO_SIZE.at(dtype);
-    for (int idx = 0; idx < dims.nbDims; idx++) {
-      nbytes *= std::max(1, (int)dims.d[idx]);
-    }
+    const nvinfer1::DataType dtype = trt_engine_->getTensorDataType(name);
+    const size_t nbytes = tensor_nbytes_(name, dims, NV_DTYPE_TO_SIZE.at(dtype));
+    trt_input_dims_map_[name] = dims;
 
-    // Allocate host or device memory and attach to trt
     void *gpu_buf = nullptr;
     if (is_zerocopy_) {
       void *host_buf = nullptr;
@@ -305,7 +169,6 @@ void SAM3::allocate_io_buffers_() {
     }
     trt_ctx_->setTensorAddress(name, gpu_buf);
 
-    // Push buffer pointer to input or output vectors
     if (mode == nvinfer1::TensorIOMode::kINPUT) {
       trt_input_buffers_map_[name] = gpu_buf;
     } else if (mode == nvinfer1::TensorIOMode::kOUTPUT) {

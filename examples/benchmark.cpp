@@ -7,7 +7,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 
-#include "sam3.cuh"
+#include "sam3_pcs.cuh"
 #include "utils.h"
 
 namespace {
@@ -76,7 +76,7 @@ int main(int argc, char **argv) {
 
   // load engine
   std::cout << "Loading engine: " << sam3_trt_path << std::endl;
-  SAM3 sam3(sam3_trt_path);
+  SAM3PCS sam3(sam3_trt_path);
 
   // load prompt
   std::cout << "Loading prompt: " << sam3_prompt_path << std::endl;
