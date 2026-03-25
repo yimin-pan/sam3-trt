@@ -3,8 +3,7 @@
 #include <algorithm>
 #include <cstring>
 
-SAM3::SAM3(const std::string &engine_path)
-    : engine_path_(engine_path) {
+SAM3::SAM3(const std::string &engine_path) : engine_path_(engine_path) {
   cuda_check(cudaStreamCreate(&sam3_stream_), "creating CUDA stream for SAM3");
 
   trt_runtime_ = std::unique_ptr<nvinfer1::IRuntime>(
@@ -12,6 +11,16 @@ SAM3::SAM3(const std::string &engine_path)
   load_engine_();
   trt_ctx_ = std::unique_ptr<nvinfer1::IExecutionContext>(
       trt_engine_->createExecutionContext());
+  const int nb_io = trt_engine_->getNbIOTensors();
+  for (int io_idx = 0; io_idx < nb_io; ++io_idx) {
+    const char *name = trt_engine_->getIOTensorName(io_idx);
+    const std::string tensor_name = name ? std::string(name) : std::string();
+    if (tensor_name == "input_boxes" || tensor_name == "input_points" ||
+        tensor_name == "input_labels") {
+      is_tracker_engine_ = true;
+      break;
+    }
+  }
 
   int gpu, is_integrated;
   cuda_check(cudaGetDevice(&gpu), " getting GPU device");
@@ -89,14 +98,16 @@ void SAM3::preprocess_input_image_(const cv::Mat &input_image) {
   if (input_image.empty()) {
     throw std::runtime_error("received empty image.");
   }
-  ensure_image_buffers_(input_image.rows, input_image.cols, input_image.channels());
+  ensure_image_buffers_(input_image.rows, input_image.cols,
+                        input_image.channels());
   if (input_image.isContinuous()) {
     std::memcpy(pinned_image_host_ptr_, input_image.data, pinned_image_bytes_);
   } else {
     for (int y = 0; y < input_image.rows; ++y) {
       std::memcpy(pinned_image_host_ptr_ +
                       static_cast<size_t>(y) * input_image.cols * 3,
-                  input_image.ptr(y), static_cast<size_t>(input_image.cols) * 3);
+                  input_image.ptr(y),
+                  static_cast<size_t>(input_image.cols) * 3);
     }
   }
   gsize_.x =
@@ -133,8 +144,26 @@ void SAM3::load_engine_() {
   free((void *)engine_data);
 }
 
-size_t SAM3::tensor_nbytes_(const std::string &, const nvinfer1::Dims &dims,
+size_t SAM3::tensor_nbytes_(const std::string &name, const nvinfer1::Dims &dims,
                             size_t dtype_bytes) const {
+  // Tracker use dynamic input dimensions, allocate fixed max. buffer size.
+  if (is_tracker_engine_) {
+    if (name == "input_boxes") {
+      return dtype_bytes * SAM3_TRACKER_MAX_OBJECTS * 4;
+    }
+    if (name == "input_points") {
+      return dtype_bytes * SAM3_TRACKER_MAX_OBJECTS * SAM3_TRACKER_MAX_POINTS *
+             2;
+    }
+    if (name == "input_labels") {
+      return dtype_bytes * SAM3_TRACKER_MAX_OBJECTS * SAM3_TRACKER_MAX_POINTS;
+    }
+    if (name == "pred_masks") {
+      return dtype_bytes * SAM3_TRACKER_MAX_OBJECTS * SAM3_OUTMASK_WIDTH *
+             SAM3_OUTMASK_HEIGHT;
+    }
+  }
+
   size_t nbytes = dtype_bytes;
   for (int idx = 0; idx < dims.nbDims; ++idx) {
     nbytes *= static_cast<size_t>(std::max(1, static_cast<int>(dims.d[idx])));
@@ -150,7 +179,8 @@ void SAM3::allocate_io_buffers_() {
 
     nvinfer1::Dims dims = trt_engine_->getTensorShape(name);
     const nvinfer1::DataType dtype = trt_engine_->getTensorDataType(name);
-    const size_t nbytes = tensor_nbytes_(name, dims, NV_DTYPE_TO_SIZE.at(dtype));
+    const size_t nbytes =
+        tensor_nbytes_(name, dims, NV_DTYPE_TO_SIZE.at(dtype));
     trt_input_dims_map_[name] = dims;
 
     void *gpu_buf = nullptr;

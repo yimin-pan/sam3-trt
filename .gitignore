@@ -70,5 +70,5 @@ TensorRT-*/
 .env
 .env.local
 
-# ONNX and TensorRT
-# exports/
+# Exported onnx, trt...
+exports/

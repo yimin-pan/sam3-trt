@@ -88,6 +88,7 @@ protected:
   std::map<std::string, void *> trt_input_buffers_map_, trt_output_buffers_map_,
       trt_host_buffers_map_;
   std::map<std::string, nvinfer1::Dims> trt_input_dims_map_;
+  bool is_tracker_engine_{false};
   const std::string engine_path_;
   std::unique_ptr<nvinfer1::IRuntime> trt_runtime_;
   std::unique_ptr<nvinfer1::ICudaEngine> trt_engine_;

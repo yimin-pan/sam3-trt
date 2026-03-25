@@ -1,6 +1,7 @@
 #include "sam3_tracker_points.cuh"
 
 #include <algorithm>
+#include <sstream>
 
 namespace {
 
@@ -204,12 +205,61 @@ SAM3TrackerPoints::SAM3TrackerPoints(const std::string &engine_path,
 
 void SAM3TrackerPoints::set_tracker_input_(
     const SAM3TrackerPointsInput &points_input) {
-  trt_input_dims_map_["input_points"].d[1] = points_input.n();
-  trt_input_dims_map_["input_points"].d[2] = points_input.m();
-  trt_ctx_->setInputShape("input_points", trt_input_dims_map_["input_points"]);
-  trt_input_dims_map_["input_labels"].d[1] = points_input.n();
-  trt_input_dims_map_["input_labels"].d[2] = points_input.m();
-  trt_ctx_->setInputShape("input_labels", trt_input_dims_map_["input_labels"]);
+  auto points_dims_it = trt_input_dims_map_.find("input_points");
+  auto points_buf_it = trt_input_buffers_map_.find("input_points");
+  auto labels_dims_it = trt_input_dims_map_.find("input_labels");
+  auto labels_buf_it = trt_input_buffers_map_.find("input_labels");
+  if (points_dims_it == trt_input_dims_map_.end() ||
+      points_buf_it == trt_input_buffers_map_.end() || points_buf_it->second == nullptr ||
+      labels_dims_it == trt_input_dims_map_.end() ||
+      labels_buf_it == trt_input_buffers_map_.end() || labels_buf_it->second == nullptr) {
+    std::ostringstream oss;
+    oss << "Engine missing required points inputs. Available inputs: ";
+    bool first = true;
+    for (const auto &kv : trt_input_buffers_map_) {
+      if (!first)
+        oss << ", ";
+      oss << kv.first;
+      first = false;
+    }
+    throw std::runtime_error(oss.str());
+  }
+
+  nvinfer1::Dims input_points_dims = points_dims_it->second;
+  for (int i = 0; i < input_points_dims.nbDims; ++i) {
+    if (input_points_dims.d[i] < 0) {
+      input_points_dims.d[i] = 1;
+    }
+  }
+  if (input_points_dims.nbDims < 3) {
+    throw std::runtime_error("input_points rank must be at least 3");
+  }
+  input_points_dims.d[input_points_dims.nbDims - 3] =
+      static_cast<int>(points_input.n());
+  input_points_dims.d[input_points_dims.nbDims - 2] =
+      static_cast<int>(points_input.m());
+  if (!trt_ctx_->setInputShape("input_points", input_points_dims)) {
+    throw std::runtime_error("Failed to set input shape for input_points");
+  }
+  points_dims_it->second = input_points_dims;
+
+  nvinfer1::Dims input_labels_dims = labels_dims_it->second;
+  for (int i = 0; i < input_labels_dims.nbDims; ++i) {
+    if (input_labels_dims.d[i] < 0) {
+      input_labels_dims.d[i] = 1;
+    }
+  }
+  if (input_labels_dims.nbDims < 2) {
+    throw std::runtime_error("input_labels rank must be at least 2");
+  }
+  input_labels_dims.d[input_labels_dims.nbDims - 2] =
+      static_cast<int>(points_input.n());
+  input_labels_dims.d[input_labels_dims.nbDims - 1] =
+      static_cast<int>(points_input.m());
+  if (!trt_ctx_->setInputShape("input_labels", input_labels_dims)) {
+    throw std::runtime_error("Failed to set input shape for input_labels");
+  }
+  labels_dims_it->second = input_labels_dims;
 
   if (is_zerocopy_) {
     std::memcpy(trt_host_buffers_map_["input_points"],
@@ -217,13 +267,11 @@ void SAM3TrackerPoints::set_tracker_input_(
     std::memcpy(trt_host_buffers_map_["input_labels"],
                 points_input.labels_data(), points_input.labels_bytes());
   } else {
-    cuda_check(cudaMemcpyAsync(trt_input_buffers_map_["input_points"],
-                               points_input.points_data(),
+    cuda_check(cudaMemcpyAsync(points_buf_it->second, points_input.points_data(),
                                points_input.points_bytes(),
                                cudaMemcpyHostToDevice, sam3_stream_),
                "async memcpy input_points to device");
-    cuda_check(cudaMemcpyAsync(trt_input_buffers_map_["input_labels"],
-                               points_input.labels_data(),
+    cuda_check(cudaMemcpyAsync(labels_buf_it->second, points_input.labels_data(),
                                points_input.labels_bytes(),
                                cudaMemcpyHostToDevice, sam3_stream_),
                "async memcpy input_labels to device");
