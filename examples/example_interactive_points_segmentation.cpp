@@ -23,6 +23,8 @@ struct UiState {
   cv::Mat base;
   cv::Mat display;
   cv::Size image_size;
+  const cv::Mat *input_image{nullptr};
+  SAM3TrackerPoints *tracker{nullptr};
   std::vector<std::vector<cv::Point2f>> committed_pts;
   std::vector<std::vector<int64_t>> committed_lbl;
   std::vector<cv::Point2f> current_pts;
@@ -32,8 +34,9 @@ struct UiState {
 
 void draw_help(cv::Mat &img) {
   const char *lines[] = {
-      "Left click= positive point. Right click= negative point",
-      "Enter: finish object, run inference",
+      "Left click= positive point. Shift+Left click= negative point",
+      "Each click runs inference with committed + current object",
+      "Enter: finish current object and move to next",
       "R: reset",
       "Q / Esc: quit the program",
   };
@@ -100,18 +103,37 @@ void redraw(UiState *s) {
   draw_help(s->display);
 }
 
-void on_mouse(int event, int x, int y, int, void *userdata) {
-  auto *s = static_cast<UiState *>(userdata);
-  int64_t label = -1;
-  if (event == cv::EVENT_LBUTTONDOWN) {
-    label = 1;
-  } else if (event == cv::EVENT_RBUTTONDOWN) {
-    label = 0;
-  } else {
+void run_inference_with_current(UiState *s) {
+  std::vector<std::vector<cv::Point2f>> all_pts = s->committed_pts;
+  std::vector<std::vector<int64_t>> all_lbl = s->committed_lbl;
+  if (!s->current_pts.empty()) {
+    all_pts.push_back(s->current_pts);
+    all_lbl.push_back(s->current_lbl);
+  }
+  if (all_pts.empty()) {
+    s->last_labels = cv::Mat();
     return;
   }
+  SAM3TrackerPointsInput sam3_tracker_input(all_pts, all_lbl, s->image_size);
+  s->last_labels = s->tracker->interactive_segmentation(*s->input_image,
+                                                        sam3_tracker_input);
+}
+
+void on_mouse(int event, int x, int y, int flags, void *userdata) {
+  auto *s = static_cast<UiState *>(userdata);
+  if (event != cv::EVENT_LBUTTONDOWN) {
+    return;
+  }
+  const int64_t label = (flags & cv::EVENT_FLAG_SHIFTKEY) ? 0 : 1;
   s->current_pts.emplace_back(static_cast<float>(x), static_cast<float>(y));
   s->current_lbl.push_back(label);
+  try {
+    run_inference_with_current(s);
+  } catch (const std::exception &e) {
+    std::cerr << e.what() << std::endl;
+    s->current_pts.pop_back();
+    s->current_lbl.pop_back();
+  }
   redraw(s);
   cv::imshow("Interactive points segmentation", s->display);
 }
@@ -135,15 +157,16 @@ int main(int argc, char **argv) {
   UiState state;
   state.base = image.clone();
   state.image_size = cv::Size(image.cols, image.rows);
-  redraw(&state);
-
   SAM3TrackerPoints tracker(engine_path);
+  state.input_image = &image;
+  state.tracker = &tracker;
+  redraw(&state);
   cv::namedWindow(win, cv::WINDOW_AUTOSIZE);
   cv::setMouseCallback(win, on_mouse, &state);
   cv::imshow(win, state.display);
 
-  std::cout << "Click points for object 1, Enter to segment; then click for "
-               "object 2, Enter again; etc.\n";
+  std::cout << "Click points for object 1 (inference updates each click), then "
+               "press Enter for object 2, etc.\n";
 
   for (;;) {
     const int k = cv::waitKey(30) & 0xff;
@@ -169,18 +192,6 @@ int main(int argc, char **argv) {
       state.current_lbl.clear();
     }
 
-    if (state.committed_pts.empty())
-      continue;
-
-    try {
-      SAM3TrackerPointsInput sam3_tracker_input(
-          state.committed_pts, state.committed_lbl, state.image_size);
-      state.last_labels =
-          tracker.interactive_segmentation(image, sam3_tracker_input);
-    } catch (const std::exception &e) {
-      std::cerr << e.what() << std::endl;
-      state.last_labels = cv::Mat();
-    }
     redraw(&state);
     cv::imshow(win, state.display);
   }

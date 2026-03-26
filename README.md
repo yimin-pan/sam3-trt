@@ -215,4 +215,4 @@ TensorRT is built against specific CUDA (and cuDNN) versions. Using a mismatched
 
 # Acknowledgments
 
-This project takes as reference [SAM3-TensorRT](https://github.com/dataplayer12/SAM3-TensorRT). Many thanks to [dataplayer12](https://github.com/dataplayer12) and all contributors for this great project.
+This project is based on and inspired by [SAM3-TensorRT](https://github.com/dataplayer12/SAM3-TensorRT) by [dataplayer12](https://github.com/dataplayer12). Many thanks for their excellent work.
