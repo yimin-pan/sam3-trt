@@ -1,10 +1,13 @@
 import argparse
 import os
+import sys
 
 import cv2
 import torch
 from torch.export import Dim
-from transformers import Sam3TrackerModel, Sam3TrackerProcessor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from load_sam3 import load_tracker, load_tracker_processor
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _PROJECT_ROOT = os.path.normpath(os.path.join(_SCRIPT_DIR, ".."))
@@ -38,8 +41,8 @@ def parse_args():
 if __name__ == "__main__":
     args = parse_args()
 
-    processor = Sam3TrackerProcessor.from_pretrained("facebook/sam3")
-    model = Sam3TrackerModel.from_pretrained("facebook/sam3").to("cpu")
+    processor = load_tracker_processor()
+    model = load_tracker().to("cpu")
     model.eval()
 
     image_path = os.path.join(_PROJECT_ROOT, "assets", "example.png")

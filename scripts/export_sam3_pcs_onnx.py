@@ -1,9 +1,12 @@
 import os
+import sys
 
 import cv2
 import argparse
 import torch
-from transformers.models.sam3 import Sam3Processor, Sam3Model
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from load_sam3 import load_detector, load_detector_processor
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _PROJECT_ROOT = os.path.normpath(os.path.join(_SCRIPT_DIR, ".."))
@@ -49,8 +52,8 @@ if __name__ == "__main__":
     args = parse_args()
 
     # Load model and processor
-    model = Sam3Model.from_pretrained("facebook/sam3").to("cpu")
-    processor = Sam3Processor.from_pretrained("facebook/sam3")
+    model = load_detector().to("cpu")
+    processor = load_detector_processor()
     model.eval()
 
     # Load image
@@ -72,8 +75,7 @@ if __name__ == "__main__":
         args.onnx_save_path,
         input_names=["pixel_values", "input_ids", "attention_mask"],
         output_names=["pred_masks", "pred_logits", "presence_logits", "semantic_seg"],
-        dynamo=False,
-        opset_version=17,
+        dynamo=True,
     )
     print(f"Exported ONNX model to {args.onnx_save_path}")
 

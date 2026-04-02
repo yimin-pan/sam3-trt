@@ -1,8 +1,11 @@
 import os
+import sys
 
 import cv2
 import argparse
-from transformers.models.sam3 import Sam3Processor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from load_sam3 import load_detector_processor
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _PROJECT_ROOT = os.path.normpath(os.path.join(_SCRIPT_DIR, ".."))
@@ -23,8 +26,8 @@ def parse_args():
 if __name__ == "__main__":
     args = parse_args()
 
-    # Load model and processor
-    processor = Sam3Processor.from_pretrained("facebook/sam3")
+    # Load processor
+    processor = load_detector_processor()
 
     # Load image (repo root = parent of scripts/)
     image_path = os.path.join(_PROJECT_ROOT, "assets", "example.png")

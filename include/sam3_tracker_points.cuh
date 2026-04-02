@@ -2,7 +2,7 @@
 
 #include "sam3_tracker_base.cuh"
 
-class SAM3TrackerPointsInput {
+class SAM3_API SAM3TrackerPointsInput {
 public:
   explicit SAM3TrackerPointsInput(const cv::Point2f &point_xy,
                                   const cv::Size &image_size,

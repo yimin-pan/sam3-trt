@@ -1,4 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
+
+# Allow newer MSVC versions not yet officially supported by nvcc
+# Must be set before project() so the CUDA compiler check sees it
+set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -allow-unsupported-compiler")
+
 project(segment_anything_3 LANGUAGES C CXX CUDA)
 
 # Standards
