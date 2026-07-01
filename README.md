@@ -55,7 +55,7 @@ sudo apt update
 # OpenCV
 sudo apt install -y libopencv-dev
 # CUDA Toolkit: adjust version to match your TensorRT (see Troubleshooting)
-sudo apt install -y cuda-toolkit-12-6
+sudo apt install -y cuda-toolkit-12-9
 # TensorRT
 sudo apt install -y tensorrt libnvinfer-dev libnvinfer-plugin-dev libnvonnxparsers-dev
 ```
@@ -123,9 +123,20 @@ trtexec --onnx=exports/sam3_tracker_points/onnx/model.onnx \
         --fp16 --verbose
 ```
 
+TRT 11 removed `--fp16`. To create an FP16 engine, install ModelOpt and autocast the ONNX model first:
+```bash
+pip install -U "nvidia-modelopt[onnx]"
+python -m modelopt.onnx.autocast \
+        --onnx_path exports/sam3_pcs/onnx/model.onnx \
+        --data_max inf
+trtexec --onnx=exports/sam3_pcs/onnx/model_autocast.onnx \
+        --saveEngine=exports/sam3_pcs/trt/model.plan \
+        --verbose
+```
+
 **Windows:**
 
-Replace `trtexec` with your actual TRT executable, e.g. `.\TensorRT-10.15.1.29\bin\trtexec.exe`.
+Replace `trtexec` from Linux instructions with your actual TRT executable, e.g. `.\TensorRT-10.15.1.29\bin\trtexec.exe`.
 
 ---
 
@@ -155,6 +166,10 @@ Example and benchmark **sources** live under `examples/`; the CUDA library sourc
 mkdir build && cd build
 cmake .. -DCMAKE_BUILD_TYPE=Release
 cmake --build . --config Release -j
+```
+If linking fails due to nvcc issue try:
+```bash
+export CUDACXX=/usr/local/cuda/bin/nvcc
 ```
 
 ## Run
