@@ -2,7 +2,7 @@
 
 #include "sam3_tracker_base.cuh"
 
-class SAM3TrackerBoxInput {
+class SAM3_API SAM3TrackerBoxInput {
 public:
   explicit SAM3TrackerBoxInput(const cv::Rect &box_roi,
                                const cv::Size &image_size);
