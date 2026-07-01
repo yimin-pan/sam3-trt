@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SAM 3 — TensorRT Inference</title>
+  <meta name="description" content="High-performance C++ inference for Meta's SAM 3 running on NVIDIA TensorRT, with Python tooling for ONNX export and text-prompt generation." />
+  <meta property="og:title" content="SAM 3 — TensorRT Inference" />
+  <meta property="og:description" content="Real-time SAM 3 segmentation with TensorRT. Optimized for NVIDIA GPUs and Jetson." />
+  <meta property="og:type" content="website" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Navigation -->
+  <header class="nav" id="nav">
+    <div class="container nav__inner">
+      <a class="nav__brand" href="#top">
+        <span class="nav__logo">SAM<span class="accent">3</span></span>
+        <span class="nav__sub">TensorRT</span>
+      </a>
+      <nav class="nav__links">
+        <a href="#features">Features</a>
+        <a href="#performance">Performance</a>
+        <a href="#modes">Modes</a>
+        <a href="#getting-started">Getting Started</a>
+        <a href="#platforms">Platforms</a>
+      </nav>
+      <a class="btn btn--ghost nav__cta" href="https://github.com/yimin-pan/sam3-trt" target="_blank" rel="noopener">
+        <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+        GitHub
+      </a>
+      <button class="nav__toggle" id="navToggle" aria-label="Toggle menu">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="hero__glow" aria-hidden="true"></div>
+      <div class="container hero__inner">
+        <div class="hero__content">
+          <span class="badge">
+            <span class="badge__dot"></span> v0.1.0 · sam3-trt
+          </span>
+          <h1 class="hero__title">
+            Real-time <span class="accent">SAM 3</span> segmentation<br />with NVIDIA TensorRT
+          </h1>
+          <p class="hero__lead">
+            High-performance C++ inference for Meta's Segment Anything 3, accelerated by
+            TensorRT FP16 engines — with Python tooling for ONNX export and text-prompt generation.
+          </p>
+          <div class="hero__actions">
+            <a class="btn btn--primary" href="https://github.com/yimin-pan/sam3-trt" target="_blank" rel="noopener">
+              View on GitHub
+            </a>
+            <a class="btn btn--ghost" href="#getting-started">Get Started</a>
+          </div>
+          <ul class="hero__stats">
+            <li><strong>~24 ms</strong><span>text-prompt inference</span></li>
+            <li><strong>~42 FPS</strong><span>on RTX 5090 (FP16)</span></li>
+            <li><strong>3 platforms</strong><span>Linux · Jetson · Windows</span></li>
+          </ul>
+        </div>
+        <div class="hero__media">
+          <div class="hero__frame">
+            <div class="hero__frame-bar">
+              <span></span><span></span><span></span>
+            </div>
+            <img
+              src="https://raw.githubusercontent.com/yimin-pan/sam3-trt/main/assets/example.png"
+              alt="SAM 3 segmentation example"
+              loading="eager"
+              onerror="this.closest('.hero__frame').classList.add('is-fallback')"
+            />
+            <div class="hero__frame-fallback">
+              <code>assets/example.png</code>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section__head">
+          <span class="eyebrow">Capabilities</span>
+          <h2>Everything you need for GPU-accelerated segmentation</h2>
+        </div>
+        <div class="grid grid--features">
+          <article class="card">
+            <div class="card__icon">💬</div>
+            <h3>Text-prompted segmentation</h3>
+            <p>Instance &amp; semantic masks from natural-language prompts like <code>"cat"</code>.</p>
+          </article>
+          <article class="card">
+            <div class="card__icon">🖱️</div>
+            <h3>Interactive segmentation</h3>
+            <p>Box prompts and point prompts, with multi-object support at runtime.</p>
+          </article>
+          <article class="card">
+            <div class="card__icon">⚡</div>
+            <h3>TensorRT-accelerated</h3>
+            <p>FP16 engines deliver low-latency, real-time inference on NVIDIA GPUs.</p>
+          </article>
+          <article class="card">
+            <div class="card__icon">🌐</div>
+            <h3>Cross-platform</h3>
+            <p>Runs on Linux (Ubuntu/Debian), NVIDIA Jetson (JetPack), and Windows.</p>
+          </article>
+          <article class="card">
+            <div class="card__icon">🧩</div>
+            <h3>C++ core + Python tooling</h3>
+            <p>CUDA library, example/benchmark apps, and Python export scripts.</p>
+          </article>
+          <article class="card">
+            <div class="card__icon">🔁</div>
+            <h3>Prompt reuse</h3>
+            <p>Export the engine once, then swap text prompts at runtime — no re-export.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Performance -->
+    <section class="section section--alt" id="performance">
+      <div class="container">
+        <div class="section__head">
+          <span class="eyebrow">Benchmark</span>
+          <h2>FP16 performance on RTX 5090</h2>
+          <p class="section__note">
+            FP16 TensorRT engines · RTX 5090 · input image 612×421 · 100 runs each.
+            PCS (text-prompt) tasks run at ~24 ms; Tracker (interactive) tasks at ~85 ms.
+          </p>
+        </div>
+        <div class="table-wrap">
+          <table class="bench">
+            <thead>
+              <tr>
+                <th>Task</th>
+                <th>Mean (ms)</th>
+                <th>Std (ms)</th>
+                <th>Min (ms)</th>
+                <th>Max (ms)</th>
+                <th>Approx. FPS</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-label="Task">Instance segmentation</td>
+                <td data-label="Mean (ms)"><strong>23.75</strong></td>
+                <td data-label="Std (ms)">0.73</td>
+                <td data-label="Min (ms)">22.28</td>
+                <td data-label="Max (ms)">26.49</td>
+                <td data-label="Approx. FPS"><span class="pill pill--fast">~42</span></td>
+              </tr>
+              <tr>
+                <td data-label="Task">Semantic segmentation</td>
+                <td data-label="Mean (ms)"><strong>23.58</strong></td>
+                <td data-label="Std (ms)">0.74</td>
+                <td data-label="Min (ms)">22.50</td>
+                <td data-label="Max (ms)">26.36</td>
+                <td data-label="Approx. FPS"><span class="pill pill--fast">~42</span></td>
+              </tr>
+              <tr>
+                <td data-label="Task">Interactive box segmentation</td>
+                <td data-label="Mean (ms)"><strong>86.08</strong></td>
+                <td data-label="Std (ms)">1.58</td>
+                <td data-label="Min (ms)">84.36</td>
+                <td data-label="Max (ms)">93.44</td>
+                <td data-label="Approx. FPS"><span class="pill">~12</span></td>
+              </tr>
+              <tr>
+                <td data-label="Task">Interactive points segmentation</td>
+                <td data-label="Mean (ms)"><strong>84.90</strong></td>
+                <td data-label="Std (ms)">1.07</td>
+                <td data-label="Min (ms)">83.37</td>
+                <td data-label="Max (ms)">87.29</td>
+                <td data-label="Approx. FPS"><span class="pill">~12</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fineprint">FPS values are derived as 1000 / mean and are approximate.</p>
+      </div>
+    </section>
+
+    <!-- Modes / Examples -->
+    <section class="section" id="modes">
+      <div class="container">
+        <div class="section__head">
+          <span class="eyebrow">Executables</span>
+          <h2>Modes &amp; examples</h2>
+          <p class="section__note">
+            Two modes ship as libraries and executables: <strong>SAM3 PCS</strong> (text-prompt
+            segmentation) and <strong>SAM3 Tracker</strong> (interactive segmentation).
+          </p>
+        </div>
+        <div class="grid grid--modes">
+          <article class="mode">
+            <code class="mode__name">example_instance_segmentation</code>
+            <p>Instance segmentation — one mask per detected instance.</p>
+            <span class="tag tag--pcs">PCS</span>
+          </article>
+          <article class="mode">
+            <code class="mode__name">example_semantic_segmentation</code>
+            <p>Semantic segmentation — one mask per class.</p>
+            <span class="tag tag--pcs">PCS</span>
+          </article>
+          <article class="mode">
+            <code class="mode__name">example_interactive_box_segmentation</code>
+            <p>Interactive multi-box segmentation — accumulate N boxes, Enter per box.</p>
+            <span class="tag tag--tracker">Tracker</span>
+          </article>
+          <article class="mode">
+            <code class="mode__name">example_interactive_points_segmentation</code>
+            <p>Interactive multi-point / multi-object prompts — M per object, Enter per object.</p>
+            <span class="tag tag--tracker">Tracker</span>
+          </article>
+          <article class="mode">
+            <code class="mode__name">benchmark</code>
+            <p>Benchmark inference throughput and latency — no visualization.</p>
+            <span class="tag">Utility</span>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Getting Started -->
+    <section class="section section--alt" id="getting-started">
+      <div class="container">
+        <div class="section__head">
+          <span class="eyebrow">Workflow</span>
+          <h2>Getting started</h2>
+        </div>
+        <ol class="steps">
+          <li class="step">
+            <div class="step__num">1</div>
+            <div class="step__body">
+              <h3>Get model access</h3>
+              <p>SAM 3 is gated — request access on Hugging Face
+                (<a href="https://huggingface.co/facebook/sam3" target="_blank" rel="noopener">facebook/sam3</a>)
+                and set <code>HF_TOKEN</code>.</p>
+            </div>
+          </li>
+          <li class="step">
+            <div class="step__num">2</div>
+            <div class="step__body">
+              <h3>Python setup</h3>
+              <p>Python ≥ 3.10, then install the package and its dependencies.</p>
+              <pre><code>pip install .</code></pre>
+              <p class="muted">Deps: torch, torchvision, onnx, onnxscript, transformers ≤ 5.3.0, opencv-python. Optional conda env.</p>
+            </div>
+          </li>
+          <li class="step">
+            <div class="step__num">3</div>
+            <div class="step__body">
+              <h3>C++ setup</h3>
+              <p>Install OpenCV, the CUDA Toolkit, and TensorRT — versions must be compatible.</p>
+            </div>
+          </li>
+          <li class="step">
+            <div class="step__num">4</div>
+            <div class="step__body">
+              <h3>Export ONNX (one-time)</h3>
+              <pre><code>python scripts/export_sam3_pcs_onnx.py
+python scripts/export_sam3_tracker_box_onnx.py
+python scripts/export_sam3_tracker_points_onnx.py</code></pre>
+            </div>
+          </li>
+          <li class="step">
+            <div class="step__num">5</div>
+            <div class="step__body">
+              <h3>Build the TensorRT engine (one-time)</h3>
+              <p>Use <code>trtexec</code> with <code>--fp16</code> (or ModelOpt autocast for TRT 11, which removed <code>--fp16</code>).</p>
+            </div>
+          </li>
+          <li class="step">
+            <div class="step__num">6</div>
+            <div class="step__body">
+              <h3>Generate prompt embeddings</h3>
+              <pre><code>python scripts/sam3_generate_text_prompt.py --prompt "cat"</code></pre>
+              <p class="muted">Produces a 2-line token file (input_ids, attention_mask).</p>
+            </div>
+          </li>
+          <li class="step">
+            <div class="step__num">7</div>
+            <div class="step__body">
+              <h3>Build &amp; run C++</h3>
+              <p>Configure and build with CMake, then run the example or benchmark executables.</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Platforms -->
+    <section class="section" id="platforms">
+      <div class="container">
+        <div class="section__head">
+          <span class="eyebrow">Deployment</span>
+          <h2>Platform support</h2>
+        </div>
+        <div class="grid grid--platforms">
+          <article class="card">
+            <div class="card__icon">🐧</div>
+            <h3>Linux</h3>
+            <p>Ubuntu / Debian — apt packages for OpenCV, CUDA Toolkit, and TensorRT.</p>
+          </article>
+          <article class="card">
+            <div class="card__icon">🤖</div>
+            <h3>NVIDIA Jetson</h3>
+            <p>JetPack bundles CUDA &amp; TensorRT — just add OpenCV and dev packages.</p>
+          </article>
+          <article class="card">
+            <div class="card__icon">🪟</div>
+            <h3>Windows</h3>
+            <p>Manual install of CUDA, TensorRT (ZIP), and OpenCV; CMake auto-detects.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tech stack -->
+    <section class="section section--alt" id="tech">
+      <div class="container">
+        <div class="section__head">
+          <span class="eyebrow">Under the hood</span>
+          <h2>Tech stack</h2>
+        </div>
+        <div class="stack">
+          <div class="stack__group">
+            <h4>Languages</h4>
+            <div class="chips">
+              <span class="chip">C++ / CUDA</span>
+              <span class="chip">Python</span>
+            </div>
+          </div>
+          <div class="stack__group">
+            <h4>Core libraries</h4>
+            <div class="chips">
+              <span class="chip">NVIDIA TensorRT</span>
+              <span class="chip">CUDA Toolkit</span>
+              <span class="chip">OpenCV</span>
+            </div>
+          </div>
+          <div class="stack__group">
+            <h4>Model tooling</h4>
+            <div class="chips">
+              <span class="chip">ONNX</span>
+              <span class="chip">onnxscript</span>
+              <span class="chip">PyTorch</span>
+              <span class="chip">HF Transformers</span>
+              <span class="chip">NVIDIA ModelOpt</span>
+            </div>
+          </div>
+          <div class="stack__group">
+            <h4>Build</h4>
+            <div class="chips">
+              <span class="chip">CMake</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA -->
+    <section class="cta">
+      <div class="container cta__inner">
+        <h2>Ready to run SAM 3 at real-time speeds?</h2>
+        <p>Clone the repo, export your engine once, and swap prompts at runtime.</p>
+        <a class="btn btn--primary" href="https://github.com/yimin-pan/sam3-trt" target="_blank" rel="noopener">
+          Get the code on GitHub
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer__inner">
+      <div class="footer__brand">
+        <span class="nav__logo">SAM<span class="accent">3</span></span>
+        <p>High-performance C++ inference for Meta's SAM 3 on NVIDIA TensorRT.</p>
+      </div>
+      <div class="footer__links">
+        <div>
+          <h5>Project</h5>
+          <a href="https://github.com/yimin-pan/sam3-trt" target="_blank" rel="noopener">GitHub Repo</a>
+          <a href="https://github.com/yimin-pan/sam3-trt/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+        </div>
+        <div>
+          <h5>Model</h5>
+          <a href="https://huggingface.co/facebook/sam3" target="_blank" rel="noopener">facebook/sam3</a>
+        </div>
+        <div>
+          <h5>Credits</h5>
+          <a href="https://github.com/dataplayer12/SAM3-TensorRT" target="_blank" rel="noopener">SAM3-TensorRT by dataplayer12</a>
+        </div>
+      </div>
+    </div>
+    <div class="container footer__bottom">
+      <p>Based on and inspired by SAM3-TensorRT by dataplayer12. Not affiliated with Meta or NVIDIA.</p>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
