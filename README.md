@@ -1,3 +1,5 @@
+
+
 # Segment Anything 3 (SAM 3) — TensorRT Inference
 
 C++ inference for **SAM 3** using **TensorRT**. Builds shared libraries and executables for two modes: **SAM3 PCS** (instance / semantic segmentation with runtime text prompts from `.txt` token files) and **SAM3 Tracker** (interactive segmentation with runtime **box** or **points** prompts).
@@ -191,6 +193,8 @@ All arguments are optional; CMake bakes in absolute defaults to the **repository
 - **`image_path`** — Input image. Default: `assets/example.png`.
 - **`sam3_trt_path`** — TensorRT engine (`.plan`). Default: `sam3_pcs/trt/model.plan`.
 - **`prompt_txt_path`** — Prompt file from `sam3_generate_text_prompt.py` (two lines: `input_ids`, then `attention_mask`). Default: `sam3_pcs/prompts/cat.txt`.
+
+`benchmark` additionally accepts optional `tracker_box_trt_path` and `tracker_points_trt_path` as arguments 4 and 5.
 
 **Linux:**
 ```bash
