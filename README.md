@@ -1,30 +1,18 @@
-# SAM 3 — TensorRT Inference · Project Page
+# sam3-trt website
 
-A static, single-page site for the [`sam3-trt`](https://github.com/yimin-pan/sam3-trt) project,
-built for GitHub Pages.
+The [project page](https://yimin-pan.github.io/sam3-trt/) is a static site served from the `website` branch. Preview it from this directory with `python3 -m http.server 8000 --bind 127.0.0.1`, then open [localhost](http://127.0.0.1:8000/). No build step is needed.
 
-## Files
+## Demo assets
 
-- `index.html` — page markup and all content sections.
-- `styles.css` — dark, modern theme (NVIDIA-green accents), fully responsive.
-- `script.js` — sticky nav, mobile menu, and reveal-on-scroll animations.
-- `.nojekyll` — tells GitHub Pages to serve files as-is (no Jekyll processing).
+The viewer compares precomputed SAM 3 masks. All assets are local. The browser clips SVG contours over the [example photo](https://github.com/yimin-pan/sam3-trt/blob/main/assets/example.png) without running inference.
 
-## Preview locally
+- **Instances and semantic masks** use the PCS ONNX export with `cat` and `basket`. The instance score threshold is 0.76 and the mask threshold is 0.5.
+- **Boxes and points** use the highest-scoring masks from reference ONNX exports with a mask threshold of 0.3. These exports share the detector backbone and load the tracker's own `tracker_neck` weights. The box and point coordinates are in the SVG overlays.
 
-```bash
-python -m http.server 8000
-# then open http://localhost:8000
-```
+The samples were generated with ONNX Runtime on CPU, separately from the benchmarks.
 
-## Deploy to GitHub Pages
+## Benchmarks
 
-1. Push these files to the repo (e.g. the `website` branch or a `gh-pages` branch, or `docs/` on `main`).
-2. In the repo: **Settings → Pages → Build and deployment → Source**, pick the branch/folder.
-3. The site will be served at `https://yimin-pan.github.io/sam3-trt/`.
+Keep the hardware table in sync with the main README. The expandable table shows earlier C++ results by mode on an RTX 5090.
 
-## Notes
-
-- The hero image loads from `assets/example.png` on the `main` branch via the raw GitHub URL.
-  If the image is missing, a placeholder is shown automatically.
-- The footer links to `LICENSE` in the repo — update the label if you want the license name shown explicitly.
+[Geist and Geist Mono](https://github.com/vercel/geist-font) are bundled under the SIL Open Font License. See the [Geist](assets/Geist-LICENSE.txt) and [Geist Mono](assets/GeistMono-LICENSE.txt) notices.
