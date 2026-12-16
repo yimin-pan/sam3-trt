@@ -3,7 +3,8 @@
 namespace {
 
 std::pair<float, float> scale_xy(size_t image_width, size_t image_height) {
-  if (image_width == 0 || image_height == 0) {
+  if (!image_width || !image_height || image_width > INT_MAX ||
+      image_height > INT_MAX) {
     throw std::invalid_argument("image width and height must be positive");
   }
   return {
@@ -23,12 +24,12 @@ void append_box_xyxy(std::vector<float> &out,
   out.push_back(box_xyxy[3] * sy);
 }
 
-void append_rect_xyxy(std::vector<float> &out, const cv::Rect &roi, float sx,
+void append_rect_xyxy(std::vector<float> &out, const SAM3Rect &roi, float sx,
                       float sy) {
   const float x1 = static_cast<float>(roi.x);
   const float y1 = static_cast<float>(roi.y);
-  const float x2 = static_cast<float>(roi.x + roi.width);
-  const float y2 = static_cast<float>(roi.y + roi.height);
+  const float x2 = x1 + roi.width;
+  const float y2 = y1 + roi.height;
   out.push_back(x1 * sx);
   out.push_back(y1 * sy);
   out.push_back(x2 * sx);
@@ -37,8 +38,8 @@ void append_rect_xyxy(std::vector<float> &out, const cv::Rect &roi, float sx,
 
 } // namespace
 
-SAM3TrackerBoxInput::SAM3TrackerBoxInput(const cv::Rect &box_roi,
-                                         const cv::Size &image_size)
+SAM3TrackerBoxInput::SAM3TrackerBoxInput(const SAM3Rect &box_roi,
+                                         const SAM3Size &image_size)
     : boxes_n_(1) {
   const auto [sx, sy] = scale_xy(static_cast<size_t>(image_size.width),
                                  static_cast<size_t>(image_size.height));
@@ -55,8 +56,8 @@ SAM3TrackerBoxInput::SAM3TrackerBoxInput(const std::vector<float> &box_xyxy,
   append_box_xyxy(boxes_, box_xyxy, sx, sy);
 }
 
-SAM3TrackerBoxInput::SAM3TrackerBoxInput(const std::vector<cv::Rect> &box_rois,
-                                         const cv::Size &image_size)
+SAM3TrackerBoxInput::SAM3TrackerBoxInput(const std::vector<SAM3Rect> &box_rois,
+                                         const SAM3Size &image_size)
     : boxes_n_(box_rois.size()) {
   if (box_rois.empty()) {
     throw std::invalid_argument("box_rois must not be empty");
@@ -95,8 +96,8 @@ void SAM3TrackerBox::set_tracker_input_(const SAM3TrackerBoxInput &box_input) {
   upload_input_("input_boxes", box_input.boxes_data(), box_input.boxes_bytes());
 }
 
-cv::Mat
-SAM3TrackerBox::interactive_segmentation(const cv::Mat &input_image,
+SAM3Mask
+SAM3TrackerBox::interactive_segmentation(const SAM3RGBView &input_image,
                                          const SAM3TrackerBoxInput &box_input) {
   if (box_input.n() > SAM3_TRACKER_MAX_OBJECTS)
     throw std::invalid_argument("Too many boxes. Limit is " +

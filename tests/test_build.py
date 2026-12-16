@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,6 +7,15 @@ from unittest.mock import Mock
 import pytest
 
 from sam3_trt import build, export
+
+
+@pytest.mark.parametrize("tool", [build, export])
+def test_run_script_directly(tool, tmp_path, monkeypatch):
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    result = subprocess.run(
+        [sys.executable, tool.__file__, "--help"], cwd=tmp_path, check=True, capture_output=True, text=True
+    )
+    assert "pcs" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -24,8 +34,7 @@ def test_build_from_export(source, folder, monkeypatch, tmp_path):
     monkeypatch.setattr(export, "export_onnx", Mock(side_effect=AssertionError))
     compile_plan = Mock()
     monkeypatch.setattr(build, "build_engine", compile_plan)
-    monkeypatch.setattr(sys, "argv", ["sam3-build", source])
-    build.main()
+    build.main([source])
     compile_plan.assert_called_once_with(
         root / "onnx/model.onnx", root / "trt/model.plan", precision="fp16", instances_only=False
     )
@@ -47,10 +56,7 @@ def test_export_once_then_reuse(trt, monkeypatch, tmp_path):
     network = trt.Builder.return_value.create_network.return_value
     network.num_outputs = 1
     network.get_output.return_value = SimpleNamespace(name="semantic_seg")
-    monkeypatch.setattr(
-        sys, "argv", ["sam3-build", "pcs", "custom.plan", "--precision", "fp32", "--instances-only"]
-    )
-    build.main()
+    build.main(["pcs", "custom.plan", "--precision", "fp32", "--instances-only"])
     trt.Builder.return_value.create_builder_config.return_value.clear_flag.assert_called_once_with(
         trt.BuilderFlag.TF32
     )
@@ -90,9 +96,8 @@ def test_missing_tensorrt_skips_export(monkeypatch, tmp_path):
 def test_missing_export_dependencies(trt, monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(export, "export_onnx", Mock(side_effect=ModuleNotFoundError("torch")))
-    monkeypatch.setattr(sys, "argv", ["sam3-build", "pcs"])
     with pytest.raises(SystemExit) as error:
-        build.main()
+        build.main(["pcs"])
     assert error.value.code == 2
     assert ".[export]" in capsys.readouterr().err
     trt.Builder.assert_not_called()
@@ -101,18 +106,16 @@ def test_missing_export_dependencies(trt, monkeypatch, tmp_path, capsys):
 def test_missing_explicit_path_never_exports(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(export, "export_onnx", Mock(side_effect=AssertionError))
-    monkeypatch.setattr(sys, "argv", ["sam3-build", "pcs.onnx", "out.plan"])
     with pytest.raises(FileNotFoundError):
-        build.main()
+        build.main(["pcs.onnx", "out.plan"])
     assert not Path("exports").exists()
 
 
 @pytest.mark.parametrize("options", [[], ["--precision", "fp32"]])
-def test_build_custom_paths(trt, monkeypatch, tmp_path, options):
+def test_build_custom_paths(trt, tmp_path, options):
     source, target = tmp_path / "custom.onnx", tmp_path / "custom.plan"
     source.touch()
-    monkeypatch.setattr(sys, "argv", ["sam3-build", str(source), str(target), *options])
-    build.main()
+    build.main([str(source), str(target), *options])
     assert target.read_bytes() == b"serialized"
     config = trt.Builder.return_value.create_builder_config.return_value
     if options:

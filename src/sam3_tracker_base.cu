@@ -10,8 +10,8 @@ SAM3TrackerBase::SAM3TrackerBase(const std::string &engine_path,
 
 SAM3TrackerBase::~SAM3TrackerBase() = default;
 
-cv::Mat SAM3TrackerBase::inference(const cv::Mat &input_image,
-                                   size_t n_objects) {
+SAM3Mask SAM3TrackerBase::inference(const SAM3RGBView &input_image,
+                                    size_t n_objects) {
   if (n_objects == 0 || n_objects > SAM3_TRACKER_MAX_OBJECTS) {
     throw std::runtime_error(
         std::string("interactive_segmentation: object count n must be in 1..") +
@@ -22,8 +22,8 @@ cv::Mat SAM3TrackerBase::inference(const cv::Mat &input_image,
     throw std::runtime_error("Tracker TensorRT execution failed");
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync after enqueue");
 
-  const int W = input_image.cols;
-  const int H = input_image.rows;
+  const int W = input_image.width;
+  const int H = input_image.height;
   const size_t label_bytes =
       static_cast<size_t>(W) * static_cast<size_t>(H) * sizeof(uint8_t);
   uint8_t *label_map_device = nullptr;
@@ -48,11 +48,11 @@ cv::Mat SAM3TrackerBase::inference(const cv::Mat &input_image,
         SAM3_TRACKER_NUM_MASK, mask_threshold_);
   }
 
-  cv::Mat label_map_cv(H, W, CV_8UC1);
-  cuda_check(cudaMemcpyAsync(label_map_cv.data, label_map_device, label_bytes,
-                             cudaMemcpyDeviceToHost, sam3_stream_),
+  SAM3Mask labels(input_image.size());
+  cuda_check(cudaMemcpyAsync(labels.pixels.data(), label_map_device,
+                             label_bytes, cudaMemcpyDeviceToHost, sam3_stream_),
              "memcpy label_map_device -> host");
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync interactive masks");
   cudaFree(label_map_device);
-  return label_map_cv;
+  return labels;
 }

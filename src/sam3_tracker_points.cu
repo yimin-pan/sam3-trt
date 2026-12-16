@@ -1,11 +1,13 @@
 #include "sam3_tracker_points.cuh"
+#include "mask_prior.h"
 
 #include <algorithm>
 
 namespace {
 
 std::pair<float, float> scale_xy(size_t image_width, size_t image_height) {
-  if (image_width == 0 || image_height == 0) {
+  if (!image_width || !image_height || image_width > INT_MAX ||
+      image_height > INT_MAX) {
     throw std::invalid_argument("image width and height must be positive");
   }
   return {
@@ -34,9 +36,9 @@ void validate_labels_size(size_t n_points, const std::vector<int64_t> &labels) {
   }
 }
 
-std::pair<size_t, size_t> multi_object_shape(
-    const std::vector<std::vector<cv::Point2f>> &points_per_object,
-    const std::vector<std::vector<int64_t>> &labels_per_object) {
+std::pair<size_t, size_t>
+multi_object_shape(const std::vector<std::vector<SAM3Point>> &points_per_object,
+                   const std::vector<std::vector<int64_t>> &labels_per_object) {
   if (points_per_object.size() != labels_per_object.size()) {
     throw std::invalid_argument(
         "points_per_object and labels_per_object must have same length");
@@ -82,8 +84,8 @@ SAM3TrackerPointsInput::SAM3TrackerPointsInput(size_t n_points_objects,
     throw std::invalid_argument("Point labels must be 0 or 1");
 }
 
-SAM3TrackerPointsInput::SAM3TrackerPointsInput(const cv::Point2f &point_xy,
-                                               const cv::Size &image_size,
+SAM3TrackerPointsInput::SAM3TrackerPointsInput(const SAM3Point &point_xy,
+                                               const SAM3Size &image_size,
                                                int64_t label)
     : SAM3TrackerPointsInput(
           1, 1,
@@ -96,7 +98,8 @@ SAM3TrackerPointsInput::SAM3TrackerPointsInput(const cv::Point2f &point_xy,
             append_point_xy(points, point_xy.x, point_xy.y, sx, sy);
             return points;
           }(),
-          {label}) {}
+          {label}) {
+}
 
 SAM3TrackerPointsInput::SAM3TrackerPointsInput(
     const std::vector<float> &point_xy, size_t image_width, size_t image_height,
@@ -117,8 +120,8 @@ SAM3TrackerPointsInput::SAM3TrackerPointsInput(
           {label}) {}
 
 SAM3TrackerPointsInput::SAM3TrackerPointsInput(
-    const std::vector<cv::Point2f> &points_xy,
-    const std::vector<int64_t> &labels, const cv::Size &image_size)
+    const std::vector<SAM3Point> &points_xy, const std::vector<int64_t> &labels,
+    const SAM3Size &image_size)
     : SAM3TrackerPointsInput(
           1, points_xy.size(),
           [&]() {
@@ -162,9 +165,9 @@ SAM3TrackerPointsInput::SAM3TrackerPointsInput(
 }
 
 SAM3TrackerPointsInput::SAM3TrackerPointsInput(
-    const std::vector<std::vector<cv::Point2f>> &points_per_object,
+    const std::vector<std::vector<SAM3Point>> &points_per_object,
     const std::vector<std::vector<int64_t>> &labels_per_object,
-    const cv::Size &image_size)
+    const SAM3Size &image_size)
     : SAM3TrackerPointsInput(
           multi_object_shape(points_per_object, labels_per_object).first,
           multi_object_shape(points_per_object, labels_per_object).second,
@@ -180,7 +183,7 @@ SAM3TrackerPointsInput::SAM3TrackerPointsInput(
               const auto &row = points_per_object[o];
               const size_t k = row.size();
               for (size_t j = 0; j < p; ++j) {
-                const cv::Point2f &pt = row[j < k ? j : k - 1];
+                const SAM3Point &pt = row[j < k ? j : k - 1];
                 append_point_xy(points, pt.x, pt.y, sx, sy);
               }
             }
@@ -199,7 +202,8 @@ SAM3TrackerPointsInput::SAM3TrackerPointsInput(
               }
             }
             return labels;
-          }()) {}
+          }()) {
+}
 
 SAM3TrackerPoints::SAM3TrackerPoints(const std::string &engine_path,
                                      float mask_threshold)
@@ -222,32 +226,22 @@ void SAM3TrackerPoints::set_tracker_input_(
   upload_input_("input_labels", points_input.labels_data(), points_input.labels_bytes());
 }
 
-cv::Mat SAM3TrackerPoints::interactive_segmentation(
-    const cv::Mat &input_image, const SAM3TrackerPointsInput &points_input,
-    const cv::Mat &prior) {
+SAM3Mask SAM3TrackerPoints::interactive_segmentation(
+    const SAM3RGBView &input_image, const SAM3TrackerPointsInput &points_input,
+    const SAM3MaskView &prior) {
   const bool refine = is_refinement();
   if (!refine && (!prior.empty() || points_input.m() > SAM3_TRACKER_MAX_POINTS))
     throw std::invalid_argument("Mask priors and more than 32 clicks require a refinement plan");
-  if (!prior.empty() && (prior.dims != 2 || prior.channels() != 1))
-    throw std::invalid_argument("Expected a single-channel mask prior");
   if (refine && points_input.n() != 1)
     throw std::invalid_argument("A refinement plan accepts one object");
 
   // Keep both sources alive through the stream synchronization in inference().
-  cv::Mat logits;
+  std::vector<float> logits;
   const bool has_prior = !prior.empty();
   set_tracker_input_(points_input);
   if (refine) {
-    const auto dims = trt_input_dims_map_.at("prior");
-    logits = cv::Mat::zeros(dims.d[2], dims.d[3], CV_32F);
-    if (has_prior) {
-      cv::Mat binary;
-      cv::compare(prior, 0, binary, cv::CMP_NE);
-      cv::Mat resized;
-      cv::resize(binary, resized, logits.size(), 0, 0, cv::INTER_AREA);
-      resized.convertTo(logits, CV_32F, 16.0 / 255.0, -8.0);
-    }
-    upload_input_("prior", logits.data, logits.total() * sizeof(float));
+    logits = sam3_mask_logits(prior, {SAM3_OUTMASK_WIDTH, SAM3_OUTMASK_HEIGHT});
+    upload_input_("prior", logits.data(), logits.size() * sizeof(float));
     upload_input_("has_prior", &has_prior, sizeof(has_prior));
   }
   preprocess_input_image_(input_image);

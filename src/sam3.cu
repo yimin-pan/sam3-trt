@@ -22,7 +22,9 @@ SAM3::SAM3(const std::string &engine_path, Plan plan, const SAM3 *consumer)
     throw std::runtime_error("Cannot create TensorRT runtime");
   load_engine_();
   if (!trt_engine_)
-    throw std::runtime_error("Cannot deserialize TensorRT plan " + engine_path_);
+    throw std::runtime_error(
+        "Cannot deserialize TensorRT plan " + engine_path_ +
+        ". Rebuild it on this GPU with the installed TensorRT version.");
   validate_plan_(plan);
   trt_ctx_ = std::unique_ptr<nvinfer1::IExecutionContext>(
       trt_engine_->createExecutionContext());
@@ -145,8 +147,8 @@ void SAM3::upload_input_(const char *name, const void *src, size_t bytes) {
 
 void SAM3::ensure_image_buffers_(int height, int width, int channels) {
   if (pinned_image_host_ptr_ && pinned_image_device_ptr_ &&
-      pinned_image_witdth_ == width &&
-      pinned_image_height_ == height && pinned_image_channels_ == channels)
+      pinned_image_width_ == width && pinned_image_height_ == height &&
+      pinned_image_channels_ == channels)
     return;
   unpin_image_buffers_();
   pin_image_buffers_(height, width, channels);
@@ -157,14 +159,14 @@ void SAM3::unpin_image_buffers_() noexcept {
     return;
   cudaFreeHost(pinned_image_host_ptr_);
   pinned_image_host_ptr_ = nullptr;
-  pinned_image_witdth_ = pinned_image_height_ = 0;
+  pinned_image_width_ = pinned_image_height_ = 0;
   if (!is_zerocopy_ && pinned_image_device_ptr_)
     cudaFree(pinned_image_device_ptr_);
   pinned_image_device_ptr_ = nullptr;
 }
 
 void SAM3::pin_image_buffers_(int height, int width, int channels) {
-  pinned_image_witdth_ = width;
+  pinned_image_width_ = width;
   pinned_image_height_ = height;
   pinned_image_channels_ = channels;
   pinned_image_bytes_ = static_cast<size_t>(height) *
@@ -186,22 +188,11 @@ void SAM3::pin_image_buffers_(int height, int width, int channels) {
   }
 }
 
-void SAM3::preprocess_input_image_(const cv::Mat &input_image) {
-  if (input_image.empty() || input_image.type() != CV_8UC3) {
-    throw std::runtime_error("Expected a nonempty CV_8UC3 RGB image.");
-  }
-  ensure_image_buffers_(input_image.rows, input_image.cols,
-                        input_image.channels());
-  if (input_image.isContinuous()) {
-    std::memcpy(pinned_image_host_ptr_, input_image.data, pinned_image_bytes_);
-  } else {
-    for (int y = 0; y < input_image.rows; ++y) {
-      std::memcpy(pinned_image_host_ptr_ +
-                      static_cast<size_t>(y) * input_image.cols * 3,
-                  input_image.ptr(y),
-                  static_cast<size_t>(input_image.cols) * 3);
-    }
-  }
+void SAM3::preprocess_input_image_(const SAM3RGBView &input_image) {
+  if (input_image.empty())
+    throw std::invalid_argument("Expected a nonempty RGB image");
+  ensure_image_buffers_(input_image.height, input_image.width, 3);
+  input_image.copy_to(pinned_image_host_ptr_);
   const unsigned tile_width = bsize_.x;
   const unsigned tile_height = bsize_.y;
   gsize_.x = (SAM3_INPUT_WIDTH + tile_width - 1) / tile_width;
@@ -215,7 +206,7 @@ void SAM3::preprocess_input_image_(const cv::Mat &input_image) {
   preprocess<<<gsize_, bsize_, 0, sam3_stream_>>>(
       pinned_image_device_ptr_,
       static_cast<float *>(trt_input_buffers_map_["pixel_values"]),
-      input_image.cols, input_image.rows, 3);
+      input_image.width, input_image.height, 3);
 }
 
 void SAM3::load_engine_() {

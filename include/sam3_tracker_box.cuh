@@ -4,12 +4,12 @@
 
 class SAM3_API SAM3TrackerBoxInput {
 public:
-  explicit SAM3TrackerBoxInput(const cv::Rect &box_roi,
-                               const cv::Size &image_size);
+  explicit SAM3TrackerBoxInput(const SAM3Rect &box_roi,
+                               const SAM3Size &image_size);
   explicit SAM3TrackerBoxInput(const std::vector<float> &box_xyxy,
                                size_t image_width, size_t image_height);
-  explicit SAM3TrackerBoxInput(const std::vector<cv::Rect> &box_rois,
-                               const cv::Size &image_size);
+  explicit SAM3TrackerBoxInput(const std::vector<SAM3Rect> &box_rois,
+                               const SAM3Size &image_size);
   explicit SAM3TrackerBoxInput(
       const std::vector<std::vector<float>> &boxes_xyxy, size_t image_width,
       size_t image_height);
@@ -27,8 +27,8 @@ private:
 class SAM3_API SAM3TrackerBox : public SAM3TrackerBase {
 public:
   SAM3TrackerBox(const std::string &engine_path, float mask_threshold = 0.3f);
-  cv::Mat interactive_segmentation(const cv::Mat &input_image,
-                                   const SAM3TrackerBoxInput &box_input);
+  SAM3Mask interactive_segmentation(const SAM3RGBView &input_image,
+                                    const SAM3TrackerBoxInput &box_input);
 
 private:
   void set_tracker_input_(const SAM3TrackerBoxInput &box_input);

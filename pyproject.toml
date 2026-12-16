@@ -1,6 +1,7 @@
 [build-system]
-requires = ["scikit-build-core>=1.0", "pybind11>=2.13"]
-build-backend = "scikit_build_core.build"
+requires = ["scikit-build-core>=1.2", "pybind11>=2.13"]
+build-backend = "sam3_build"
+backend-path = ["cmake"]
 
 [project]
 name = "sam3-tensorrt"
@@ -9,9 +10,15 @@ description = "Segment Anything 3 (SAM 3) — TensorRT inference and ONNX export
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["numpy", "tokenizers>=0.22,<1"]
+dynamic = ["dependencies"]
+
+[[tool.dynamic-metadata]]
+provider = { path = "cmake", module = "sam3_build" }
+tool.scikit-build.config-setting.managed = "sam3._desktop-build"
+gpu = ["nvidia-cuda-runtime>=13.2,<14", "tensorrt-cu13==11.5.0.63"]
 
 [project.optional-dependencies]
-fp16 = ["onnx", "onnxconverter-common>=1.16"]
+demo = ["opencv-python; platform_machine != 'aarch64'"]
 export = [
     "torch",
     "torchvision",
@@ -21,13 +28,22 @@ export = [
     "transformers==5.3.0",
 ]
 
-[project.scripts]
-sam3-export = "sam3_trt.export:main"
-sam3-build = "sam3_trt.build:main"
+[dependency-groups]
+# Standalone CMake needs nvcc after pip exits.
+cpp = [
+    "cuda-toolkit[nvcc,cudart,cccl]>=13.2,<14; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "tensorrt-cu13==11.5.0.63; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
 
 [tool.scikit-build]
+minimum-version = "build-system.requires"
+config-setting."sam3._desktop-build" = { type = "bool", default = false }
 cmake.define.SAM3_BUILD_PYTHON = "ON"
 build.targets = ["_sam3_trt"]
 install.components = ["python"]
 wheel.packages = ["sam3_trt"]
 sdist.exclude = ["exports/"]
+
+[[tool.scikit-build.overrides]]
+if.config-setting."sam3._desktop-build" = true
+build.requires = ["cuda-toolkit[nvcc,cudart,cccl]==13.5.1", "patchelf>=0.18"]

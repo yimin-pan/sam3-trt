@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sam3_image.h"
+
 #include <algorithm>
 #include <bitset>
 #include <cstdint>
@@ -21,8 +23,8 @@ enum class Mode { Instances = 1, Semantic, Boxes, Points };
 struct Prompts {
   Mode mode;
   std::string text;
-  std::vector<cv::Rect> boxes{};
-  std::vector<std::vector<cv::Point2f>> points{};
+  std::vector<SAM3Rect> boxes{};
+  std::vector<std::vector<SAM3Point>> points{};
   std::vector<std::vector<int64_t>> labels{};
 };
 
@@ -30,7 +32,7 @@ struct Prompts {
 // constructors scale them to model coordinates using the same preview size.
 class Viewer {
 public:
-  using Predict = std::function<cv::Mat(const Prompts &)>;
+  using Predict = std::function<SAM3Mask(const Prompts &)>;
 
   Viewer(cv::Mat preview, Predict predict, Mode mode, std::string text)
       : image_(std::move(preview)), predict_(std::move(predict)),
@@ -71,7 +73,7 @@ public:
         infer(input_);
     } else if (enter && input_.mode == Mode::Boxes && !drag_ && !box_.empty()) {
       auto next = input_;
-      next.boxes.push_back(box_);
+      next.boxes.push_back({box_.x, box_.y, box_.width, box_.height});
       if (infer(std::move(next)))
         box_ = {};
     } else if (enter && input_.mode == Mode::Points) {
@@ -105,7 +107,7 @@ public:
         next.points.emplace_back();
         next.labels.emplace_back();
       }
-      next.points.back().push_back(p);
+      next.points.back().push_back({float(x), float(y)});
       next.labels.back().push_back((flags & cv::EVENT_FLAG_SHIFTKEY) ? 0 : 1);
       if (infer(std::move(next)))
         next_object_ = false;
@@ -135,12 +137,14 @@ public:
     cv::copyMakeBorder(overlay_.empty() ? image_ : overlay_, frame, 0, 82, 0,
                        std::max(0, 600 - image_.cols), cv::BORDER_CONSTANT, {29, 26, 24});
     for (const auto &box : input_.boxes)
-      cv::rectangle(frame, box, {90, 235, 130}, 2);
+      cv::rectangle(frame, cv::Rect(box.x, box.y, box.width, box.height),
+                    {90, 235, 130}, 2);
     if (!box_.empty())
       cv::rectangle(frame, box_, {0, 210, 255}, 2);
     for (size_t i = 0; i < input_.points.size(); ++i) {
       for (size_t j = 0; j < input_.points[i].size(); ++j) {
-        const cv::Point p = input_.points[i][j];
+        const auto &click = input_.points[i][j];
+        const cv::Point p(cvRound(click.x), cvRound(click.y));
         cv::circle(frame, p, 6, {0, 0, 0}, -1, cv::LINE_AA);
         if (input_.labels[i][j])
           cv::circle(frame, p, 4, color(i), -1, cv::LINE_AA);
@@ -209,13 +213,14 @@ private:
   // Commit the new prompts only after the requested mode succeeds.
   bool infer(Prompts next) {
     try {
-      cv::Mat_<uint8_t> labels = predict_(next);
+      auto mask = predict_(next);
       if (next.mode != input_.mode)
         reset();
       input_ = std::move(next);
       error_.clear();
-      if (labels.empty())
+      if (mask.empty())
         return true;
+      cv::Mat_<uint8_t> labels(mask.height, mask.width, mask.pixels.data());
       if (input_.mode == Mode::Instances) {
         std::bitset<256> ids;
         for (auto id : labels)

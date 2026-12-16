@@ -1,9 +1,14 @@
 """Export SAM 3 to ONNX for the TensorRT builder."""
 
 import argparse
+import sys
 from pathlib import Path
 
-from . import MODEL_DIRS
+if __name__ == "__main__" and __spec__ is None:
+    # Use the checkout when this file is run directly.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from sam3_trt import MODEL_DIRS
 
 
 def export_onnx(mode, output=None):
@@ -16,14 +21,14 @@ def export_onnx(mode, output=None):
     import torch
     from torch.export import Dim
 
-    from .load_sam3 import (
+    from sam3_trt.load_sam3 import (
         load_detector,
         load_detector_processor,
         load_tracker,
         load_tracker_processor,
     )
 
-    from .graphs import ImageEncoder, PromptDecoder, Refinement
+    from sam3_trt.graphs import ImageEncoder, PromptDecoder, Refinement
 
     processor = (
         load_detector_processor()
@@ -103,11 +108,11 @@ def export_onnx(mode, output=None):
     return path
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=MODEL_DIRS)
     parser.add_argument("--output", type=Path, help="Output ONNX file (default: exports/<model>/onnx/model.onnx)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     print(f"Exported {export_onnx(args.mode, args.output)}")
 
 

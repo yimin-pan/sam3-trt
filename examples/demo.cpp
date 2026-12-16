@@ -1,5 +1,6 @@
 #include "demo_ui.h"
 #include "sam3_tracker.cuh"
+#include <opencv2/imgcodecs.hpp>
 #ifdef SAM3_WITH_TOKENIZER
 #include "sam3_pcs.cuh"
 #include "sam3_tokenizer.h"
@@ -15,8 +16,8 @@ namespace {
 using namespace demo;
 
 template <class Predict>
-cv::Mat run(const char *name, bool benchmark, Predict predict) {
-  cv::Mat result = predict();
+SAM3Mask run(const char *name, bool benchmark, Predict predict) {
+  auto result = predict();
   if (!benchmark)
     return result;
 
@@ -60,8 +61,8 @@ public:
 #endif
   }
 
-  cv::Mat predict(const Prompts &input, const cv::Mat &rgb, cv::Size preview,
-                  bool benchmark = false) {
+  SAM3Mask predict(const Prompts &input, const SAM3RGBView &rgb,
+                   SAM3Size preview, bool benchmark = false) {
     if (input.mode == Mode::Boxes) {
       auto &model = load<SAM3TrackerBox>(boxes_, "box");
       if (input.boxes.empty())
@@ -97,7 +98,8 @@ private:
       return *current;
     if (!std::filesystem::is_regular_file(path)) {
       std::cerr << "Cannot find " << path << '\n';
-      throw std::runtime_error("Missing plan. Run sam3-build " + name);
+      throw std::runtime_error("Missing plan. Run python sam3_trt/build.py " +
+                               name);
     }
     return engine_.emplace<Model>(path);
   }
@@ -111,7 +113,8 @@ private:
 #endif
 };
 
-void benchmark(Models &models, const cv::Mat &rgb, const std::string &text) {
+void benchmark(Models &models, const SAM3RGBView &rgb,
+               const std::string &text) {
   Prompts input{Mode::Instances, text};
 #ifdef SAM3_WITH_TOKENIZER
   models.predict(input, rgb, rgb.size(), true);
@@ -119,10 +122,11 @@ void benchmark(Models &models, const cv::Mat &rgb, const std::string &text) {
   models.predict(input, rgb, rgb.size(), true);
 #endif
   input.mode = Mode::Boxes;
-  input.boxes.emplace_back(rgb.cols / 4, rgb.rows / 4, rgb.cols / 2, rgb.rows / 2);
+  input.boxes.push_back(
+      {rgb.width / 4, rgb.height / 4, rgb.width / 2, rgb.height / 2});
   models.predict(input, rgb, rgb.size(), true);
   input.mode = Mode::Points;
-  input.points = {{{rgb.cols * 0.5f, rgb.rows * 0.5f}}};
+  input.points = {{{rgb.width * 0.5f, rgb.height * 0.5f}}};
   input.labels = {{1}};
   models.predict(input, rgb, rgb.size(), true);
 }
@@ -149,8 +153,9 @@ int main(int argc, char **argv) try {
   const cv::Mat image = cv::imread(path);
   if (image.empty())
     throw std::runtime_error("Cannot read " + path);
-  cv::Mat rgb;
-  cv::cvtColor(image, rgb, cv::COLOR_BGR2RGB);
+  cv::Mat pixels;
+  cv::cvtColor(image, pixels, cv::COLOR_BGR2RGB);
+  const SAM3RGBView rgb{pixels.data, pixels.cols, pixels.rows, pixels.step[0]};
   if (args.has("benchmark")) {
     benchmark(models, rgb, text);
     return 0;
@@ -159,9 +164,12 @@ int main(int argc, char **argv) try {
   const double scale = std::min({1.0, 1200.0 / image.cols, 800.0 / image.rows});
   cv::Mat preview;
   cv::resize(image, preview, {}, scale, scale, cv::INTER_AREA);
-  demo::Viewer viewer(preview, [&](const demo::Prompts &input) {
-    return models.predict(input, rgb, preview.size());
-  }, models.initial_mode(), text);
+  demo::Viewer viewer(
+      preview,
+      [&](const demo::Prompts &input) {
+        return models.predict(input, rgb, {preview.cols, preview.rows});
+      },
+      models.initial_mode(), text);
   viewer.run();
   return 0;
 } catch (const std::exception &e) {

@@ -1,5 +1,6 @@
 """Exercise the public NumPy API without a GPU or TensorRT installation."""
 
+import builtins
 import sys
 from unittest.mock import Mock
 
@@ -22,6 +23,19 @@ def test_missing_bindings_explain_installation(monkeypatch):
     with pytest.raises(ImportError, match=r"C\+\+ runtime.*pip install"):
         Detector("pcs.plan", "tokenizer.json")
     with pytest.raises(ImportError, match=r"C\+\+ runtime.*pip install"):
+        Tracker("box.plan", "box")
+
+
+def test_missing_native_library_reports_original_error(monkeypatch):
+    load = builtins.__import__
+
+    def missing_library(name, *args, **kwargs):
+        if name == "_sam3_trt":
+            raise ImportError("libnvinfer.so.10: cannot open shared object file")
+        return load(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", missing_library)
+    with pytest.raises(ImportError, match=r"libnvinfer\.so\.10.*library path"):
         Tracker("box.plan", "box")
 
 

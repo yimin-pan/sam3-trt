@@ -14,23 +14,22 @@ using Click = std::tuple<float, float, int64_t>;
 
 // The caller holds the NumPy owner until the synchronous CUDA operation
 // returns.
-static cv::Mat rgb_view(const Bytes &rgb) {
-  if (rgb.ndim() != 3 || rgb.shape(2) != 3)
+static SAM3RGBView rgb_view(const Bytes &rgb) {
+  if (rgb.ndim() != 3 || rgb.shape(2) != 3 || rgb.size() > INT_MAX)
     throw std::invalid_argument("Expected HWC RGB uint8");
-  return {static_cast<int>(rgb.shape(0)), static_cast<int>(rgb.shape(1)),
-          CV_8UC3, const_cast<uint8_t *>(rgb.data())};
+  return {rgb.data(), static_cast<int>(rgb.shape(1)),
+          static_cast<int>(rgb.shape(0))};
 }
 
-static py::array_t<uint8_t> as_array(cv::Mat mask) {
+static py::array_t<uint8_t> as_array(SAM3Mask mask) {
   if (mask.empty())
     return py::array_t<uint8_t>(py::array::ShapeContainer{0, 0});
-  auto *owned = new cv::Mat(std::move(mask));
-  py::capsule lifetime(owned,
-                       [](void *ptr) { delete static_cast<cv::Mat *>(ptr); });
-  return py::array_t<uint8_t>(
-      {owned->rows, owned->cols},
-      {static_cast<py::ssize_t>(owned->step[0]), py::ssize_t{1}}, owned->data,
-      lifetime);
+  auto owned = std::make_unique<SAM3Mask>(std::move(mask));
+  py::capsule lifetime(owned.get(),
+                       [](void *ptr) { delete static_cast<SAM3Mask *>(ptr); });
+  const auto *result = owned.release();
+  return py::array_t<uint8_t>({result->height, result->width},
+                              result->pixels.data(), lifetime);
 }
 
 static py::list instances_many(SAM3PCS &model, const Bytes &rgb,
@@ -64,25 +63,24 @@ points(SAM3TrackerPoints &model, const Bytes &rgb,
        const std::vector<std::vector<Click>> &clicks, Size size,
        std::optional<Bytes> prior) {
   auto image = rgb_view(rgb);
-  cv::Mat mask, output;
-  if (prior) {
-    if (prior->ndim() != 2)
-      throw std::invalid_argument("Expected a two-dimensional binary prior");
-    mask = cv::Mat(prior->shape(0), prior->shape(1), CV_8UC1,
-                   const_cast<uint8_t *>(prior->data()));
-  }
-  std::vector<std::vector<cv::Point2f>> coords(clicks.size());
+  if (prior && (prior->ndim() != 2 || prior->size() > INT_MAX))
+    throw std::invalid_argument("Expected a two-dimensional binary prior");
+  const auto mask =
+      prior ? SAM3MaskView{prior->data(), static_cast<int>(prior->shape(1)),
+                           static_cast<int>(prior->shape(0))}
+            : SAM3MaskView{};
+  SAM3Mask output;
+  std::vector<std::vector<SAM3Point>> coords(clicks.size());
   std::vector<std::vector<int64_t>> labels(clicks.size());
   for (size_t i = 0; i < clicks.size(); ++i) {
     for (const auto &[x, y, label] : clicks[i]) {
-      coords[i].emplace_back(x, y);
+      coords[i].push_back({x, y});
       labels[i].push_back(label);
     }
   }
   {
     py::gil_scoped_release release;
-    SAM3TrackerPointsInput input(coords, labels,
-                                 cv::Size(size.first, size.second));
+    SAM3TrackerPointsInput input(coords, labels, {size.first, size.second});
     output = model.interactive_segmentation(image, input, mask);
   }
   return as_array(std::move(output));
@@ -97,7 +95,7 @@ PYBIND11_MODULE(_sam3_trt, m) {
            [](SAM3PCS &model, const Bytes &rgb, const Tokens &tokens,
               std::optional<float> threshold) {
              auto image = rgb_view(rgb);
-             std::pair<cv::Mat, int> result;
+             std::pair<SAM3Mask, int> result;
              {
                py::gil_scoped_release release;
                result = model.segment(image, {tokens[0], tokens[1]}, threshold);
@@ -109,7 +107,7 @@ PYBIND11_MODULE(_sam3_trt, m) {
                      bool semantic) {
         auto image = rgb_view(rgb);
         SAM3Prompt prompt{tokens[0], tokens[1]};
-        cv::Mat mask;
+        SAM3Mask mask;
         {
           py::gil_scoped_release release;
           mask = semantic ? model.semantic_segmentation(image, prompt)
@@ -130,7 +128,7 @@ PYBIND11_MODULE(_sam3_trt, m) {
            [](SAM3TrackerBox &model, const Bytes &rgb,
               const std::vector<std::vector<float>> &boxes, Size size) {
              auto image = rgb_view(rgb);
-             cv::Mat mask;
+             SAM3Mask mask;
              {
                py::gil_scoped_release release;
                SAM3TrackerBoxInput input(boxes, size.first, size.second);

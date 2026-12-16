@@ -7,7 +7,7 @@ int main() {
   cv::Mat image = cv::Mat::zeros(60, 80, CV_8UC3);
   Prompts last{};
   bool missing_points = false;
-  auto predict = [&](const Prompts &input) -> cv::Mat {
+  auto predict = [&](const Prompts &input) -> SAM3Mask {
     if (input.mode == Mode::Points && missing_points)
       throw std::runtime_error("Missing points plan");
     if (input.text == "bad")
@@ -16,7 +16,9 @@ int main() {
     if ((input.mode == Mode::Boxes && input.boxes.empty()) ||
         (input.mode == Mode::Points && input.points.empty()))
       return {};
-    return cv::Mat::ones(10, 10, CV_8U);
+    SAM3Mask mask({10, 10});
+    std::fill(mask.pixels.begin(), mask.pixels.end(), 1);
+    return mask;
   };
   Viewer viewer(image, predict, Mode::Instances, "cat");
   const auto pixel = [&] { return viewer.render().at<cv::Vec3b>(0, 0); };
@@ -39,7 +41,10 @@ int main() {
   viewer.mouse(cv::EVENT_LBUTTONUP, 10, 15, 0);
   CV_Assert(last.mode == Mode::Boxes && last.boxes.empty());
   viewer.key(13);
-  CV_Assert(last.boxes.size() == 1 && last.boxes[0] == cv::Rect(10, 15, 40, 25));
+  CV_Assert(last.boxes.size() == 1);
+  auto box = last.boxes[0];
+  CV_Assert(cv::Rect(box.x, box.y, box.width, box.height) ==
+            cv::Rect(10, 15, 40, 25));
 
   missing_points = true;
   viewer.key('4');

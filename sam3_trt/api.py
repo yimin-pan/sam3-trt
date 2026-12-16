@@ -16,8 +16,12 @@ def _bindings():
         if error.name != "_sam3_trt":
             raise
         raise ImportError(
-            "The C++ runtime is missing. Install the full package from the SAM 3 TRT "
-            "checkout with 'python -m pip install .'."
+            "The C++ runtime is missing. Run 'python -m pip install .' in the SAM 3 TRT folder."
+        ) from error
+    except ImportError as error:
+        raise ImportError(
+            f"Cannot load the SAM 3 C++ runtime ({error}). Check that the CUDA and TensorRT "
+            "shared libraries used to build it are on the system library path."
         ) from error
     return _sam3_trt
 

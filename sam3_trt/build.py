@@ -1,11 +1,16 @@
 """Build a TensorRT plan on this GPU, exporting a named SAM 3 model if needed."""
 
 import argparse
+import sys
 import warnings
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import MODEL_DIRS
+if __name__ == "__main__" and __spec__ is None:
+    # Use the checkout when this file is run directly.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from sam3_trt import MODEL_DIRS
 
 
 _DEFAULT_PRECISION = "fp16"
@@ -104,7 +109,7 @@ def _check_build(source, target, precision):
     except ImportError as exc:
         raise ImportError(
             f"Could not import TensorRT ({exc}). Install the full TensorRT Python bindings for the target GPU. "
-            "For ONNX export alone, use sam3-export."
+            "For ONNX export alone, see python -m sam3_trt.export --help."
         ) from exc
     return trt
 
@@ -150,7 +155,7 @@ def build_model(mode, plan_path=None, *, precision=_DEFAULT_PRECISION, instances
         print(f"Reusing {source}", flush=True)
     else:
         _check_build(source, target, precision)  # Fail before downloading weights.
-        from .export import export_onnx
+        from sam3_trt.export import export_onnx
 
         print(f"Exporting {mode} to {source}", flush=True)
         source.parent.mkdir(parents=True, exist_ok=True)
@@ -161,7 +166,7 @@ def build_model(mode, plan_path=None, *, precision=_DEFAULT_PRECISION, instances
             except ImportError as exc:
                 raise ImportError(
                     f'Cannot load export dependencies for {mode} ({exc}). Run python -m pip install ".[export]" '
-                    f"from the checkout or copy the exported ONNX directory to {source.parent}."
+                    f"in the SAM 3 TRT folder or copy the exported ONNX directory to {source.parent}."
                 ) from exc
             # Publish the graph last so interrupted exports are never reused.
             for file in staged.parent.iterdir():
@@ -171,7 +176,7 @@ def build_model(mode, plan_path=None, *, precision=_DEFAULT_PRECISION, instances
     return build_engine(source, target, precision=precision, instances_only=instances_only)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", help=f"Model name ({', '.join(MODEL_DIRS)}) or path to an FP32 ONNX file")
     parser.add_argument("plan", nargs="?", type=Path, help="Output .plan file (required for an ONNX path)")
@@ -180,7 +185,7 @@ def main():
         help="Plan precision (default %(default)s)",
     )
     parser.add_argument("--instances-only", action="store_true", help="Omit the PCS semantic output")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.source not in MODEL_DIRS and args.plan is None:
         parser.error("Pass a model name or both an ONNX path and a plan path")
     build = build_model if args.source in MODEL_DIRS else build_engine

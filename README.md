@@ -1,37 +1,52 @@
 # SAM 3 TRT
 
-Segment images with text, boxes or clicks. Python and C++ share one TensorRT runtime through pybind11.
+Segment images with text, boxes or clicks from Python or C++. In the [Jetson Orin NX benchmark](#benchmarks), TensorRT processed a 4K image in 0.95 seconds versus 6.6 seconds with PyTorch.
+
+FP16 weights use half the memory of FP32 weights. The same runtime works on Jetson and desktop NVIDIA GPUs without requiring PyTorch for inference.
 
 ## Install
 
-Pip fetches the source with Git and compiles the C++ extension. You need Python 3.10+ with development headers, a C++17 compiler, CMake 3.19+, the CUDA Toolkit and development libraries for TensorRT and OpenCV.
+Use Python 3.10+ and a C++17 compiler. On Linux x86-64, use a CUDA 13 compatible NVIDIA driver. Pip installs CUDA and TensorRT 11.5, and CMake builds OpenCV. On Jetson, use the JetPack development packages.
+
+**Already have a compatible plan?** Run `python -m pip install .` for the Python API or `python -m pip install ".[demo]"` for the [Python demo](#python).
+
+To build your first plan, request access to [facebook/sam3](https://huggingface.co/facebook/sam3), then run these commands on the machine where you'll use it.
 
 ```bash
-python -m pip install "git+https://github.com/yimin-pan/sam3-trt.git@feat/unified-tensorrt-runtime"
+export HF_TOKEN="hf_your_token_here"
+python -m pip install ".[export,demo]"
+python sam3_trt/build.py pcs
 ```
 
-From a checkout, use `python -m pip install .` instead. Inference needs no PyTorch or TensorRT Python bindings.
+The script exports ONNX once and builds an **FP16** plan. Use `pcs` for text, `box` for boxes or `points` for clicks. Only text needs `tokenizer.json`.
 
-## Build a plan
+<details>
+<summary>Build requirements, GPU selection and Jetson</summary>
 
-Already have a compatible plan? [Run the demos](#run-the-demos). Otherwise, request access to [facebook/sam3](https://huggingface.co/facebook/sam3), set `HF_TOKEN` and install the [TensorRT Python package](https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/install-pip.html) on the target GPU machine. Run these commands from the repository root.
+Run pip from the repository root with Python development headers available. The first Linux x86-64 install downloads several GB. Pip keeps the CUDA compiler in its temporary build environment. On Jetson, use JetPack’s `cv2` for the demo and its TensorRT Python bindings to build plans.
+
+The build detects your GPU. To override it, set `CUDAARCHS` to the [NVIDIA compute capability](https://developer.nvidia.com/cuda/gpus) without the decimal point, e.g. `export CUDAARCHS=87` for Jetson Orin.
+
+To keep PyTorch off Jetson, run `python sam3_trt/export.py pcs` on a workstation and copy `exports/sam3_pcs/onnx/` to the same path on Jetson. There, run `python -m pip install .` and then `python sam3_trt/build.py pcs`. For FP16 on TensorRT 11+, add `onnx "onnxconverter-common>=1.16"` to the install command.
+
+For tools only, add `-Cwheel.cmake=false` to the pip command to skip the C++ extension. ONNX export works on CPU without TensorRT.
+
+</details>
+
+<details>
+<summary>Install directly from Git</summary>
 
 ```bash
-python -m pip install ".[export]"
-sam3-build pcs
+python -m pip install "sam3-tensorrt @ git+https://github.com/yimin-pan/sam3-trt.git@feat/unified-tensorrt-runtime"
 ```
 
-`sam3-build` exports FP32 ONNX on the first run and reuses it on later builds. Plans default to **FP16**. For boxes or clicks, replace `pcs` with `box` or `points`. Only text prompts need `tokenizer.json`.
+To build plans, use `sam3-tensorrt[export]` in the command above and run `python -m sam3_trt.build pcs`.
 
-See [building plans](docs/runtime.md#building-plans) for a tools-only install, separate export on a workstation and the Python API.
+</details>
 
 ## Run the demos
 
-Run these examples from the repository root.
-
 ### Python
-
-Use Jetson’s system `cv2` or install `opencv-python`.
 
 ```bash
 python examples/demo.py "cat"
@@ -49,15 +64,21 @@ mask, count = model.segment(rgb, "basket")
 
 For headless use, add `--output mask.png` or enter prompts with `--interactive`.
 
+The [Python tests](tests/test_native.py) show scored crops, multiple prompts and mask refinement. Run `python -m pytest -q -rs tests` to check your setup.
+
 ### C++
 
-Text mode uses Git and Rust/Cargo to build the tokenizer. For trackers alone, add `-DSAM3_WITH_TOKENIZER=OFF`.
+On Linux x86-64, run `python -m pip install --group cpp` (pip 25.1+) to install CUDA and TensorRT for CMake. Keep that environment for the runtime libraries. Jetson uses JetPack directly.
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSAM3_BUILD_DEMO=ON
 cmake --build build -j
 ./build/sam3_demo "cat"
 ```
+
+CMake finds or builds OpenCV. The Linux demo needs GTK or Qt5. Text mode uses Git and Rust/Cargo. For trackers alone, add `-DSAM3_WITH_TOKENIZER=OFF`.
+
+For a library-only build, omit `-DSAM3_BUILD_DEMO=ON` and add `-DSAM3_WITH_TOKENIZER=ON` if you need text prompts. Pass RGB bytes as `SAM3RGBView{data, width, height, stride_bytes}`. Returned `SAM3Mask` objects own their pixels.
 
 ### Controls
 
@@ -67,23 +88,7 @@ cmake --build build -j
 | `3` | Boxes | Drag a box, then Enter to add it |
 | `4` | Points | Click to include, Shift-click to exclude, Enter for the next object |
 
-`R` clears the result. `Q` quits. Prompts support up to 30 tokens. Use `--help` for custom paths.
-
-See the [runtime guide](docs/runtime.md) for scored crops, multiple prompts per image and refinement, or [testing](docs/testing.md) for CPU and GPU checks.
-
-## CUDA architecture
-
-CMake detects visible GPUs when building from source, including through pip. With no GPU visible, it prefers `120` (RTX 5090) when the toolkit supports it. Override with `CUDAARCHS=87 python -m pip install .` or `-DCMAKE_CUDA_ARCHITECTURES=87` for CMake.
-
-| GPU | CUDA arch |
-| --- | ---: |
-| RTX 5090 / 5080 | 120 |
-| Jetson Thor T5000 / T4000 | 110 |
-| RTX 4090 / 4080 | 89 |
-| Jetson AGX Orin / Orin NX / Orin Nano | 87 |
-| RTX 3090 / 3080 | 86 |
-
-For other GPUs, look up [NVIDIA compute capability](https://developer.nvidia.com/cuda/gpus) and remove the decimal point.
+`R` clears the result. `Q` quits. Text prompts support up to 30 tokens. Use `--help` for custom paths.
 
 ## Benchmarks
 
@@ -103,7 +108,7 @@ Reference latency per image for two GPU pipelines, excluding file I/O. Tests use
 | GH200 (zero-copy) | 142.3 | 26.4 | 5.39× |
 | B200 (SXM6) | 160.0 | 17.7 | 9.03× |
 
-Run either demo with `--benchmark` to time all four modes on your GPU without opening a window.
+Build `pcs`, `box` and `points`, then run either demo with `--benchmark` to time all four modes.
 
 ## Acknowledgments
 

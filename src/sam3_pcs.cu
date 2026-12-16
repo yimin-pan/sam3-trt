@@ -10,7 +10,7 @@ public:
   ImageEncoder(const std::string &path, const SAM3 *decoder)
       : SAM3(path, Plan::Encoder, decoder) {}
 
-  void run(const cv::Mat &rgb) {
+  void run(const SAM3RGBView &rgb) {
     preprocess_input_image_(rgb);
     if (!trt_ctx_->enqueueV3(sam3_stream_))
       throw std::runtime_error("Image encoder execution failed");
@@ -39,7 +39,7 @@ void SAM3PCS::set_prompt(const SAM3Prompt &prompt) {
   cached_prompt_ = prompt;
 }
 
-void SAM3PCS::prepare_image(const cv::Mat &input) {
+void SAM3PCS::prepare_image(const SAM3RGBView &input) {
   if (encoder_)
     encoder_->run(input);
   else
@@ -75,7 +75,7 @@ std::vector<std::pair<int, float>> SAM3PCS::detections(float threshold) {
   return accepted;
 }
 
-std::vector<SAM3Instance> SAM3PCS::extract(cv::Size size, float threshold) {
+std::vector<SAM3Instance> SAM3PCS::extract(SAM3Size size, float threshold) {
   // Reuse one binary image across all accepted queries. Only the tight crop
   // crosses to the host, even for overlapping 4K masks.
   std::vector<SAM3Instance> result;
@@ -109,11 +109,11 @@ std::vector<SAM3Instance> SAM3PCS::extract(cv::Size size, float threshold) {
     if (bounds[2] < 0)
       continue;
     auto &item = result.back();
-    item.bbox = cv::Rect(bounds[0], bounds[1], bounds[2] - bounds[0] + 1,
-                         bounds[3] - bounds[1] + 1);
-    item.mask.create(item.bbox.size(), CV_8UC1);
+    item.bbox = {bounds[0], bounds[1], bounds[2] - bounds[0] + 1,
+                 bounds[3] - bounds[1] + 1};
+    item.mask = SAM3Mask({item.bbox.width, item.bbox.height});
     const auto *src = pixels + item.bbox.y * size.width + item.bbox.x;
-    cuda_check(cudaMemcpy2DAsync(item.mask.data, item.mask.step, src,
+    cuda_check(cudaMemcpy2DAsync(item.mask.pixels.data(), item.mask.width, src,
                                  size.width, item.bbox.width, item.bbox.height,
                                  cudaMemcpyDeviceToHost, sam3_stream_),
                "read PCS crop");
@@ -122,7 +122,7 @@ std::vector<SAM3Instance> SAM3PCS::extract(cv::Size size, float threshold) {
   return result;
 }
 
-std::vector<SAM3Instance> SAM3PCS::instances(const cv::Mat &input,
+std::vector<SAM3Instance> SAM3PCS::instances(const SAM3RGBView &input,
                                              const SAM3Prompt &prompt,
                                              std::optional<float> threshold) {
   prepare_image(input);
@@ -131,7 +131,7 @@ std::vector<SAM3Instance> SAM3PCS::instances(const cv::Mat &input,
 }
 
 std::vector<std::vector<SAM3Instance>>
-SAM3PCS::instances_many(const cv::Mat &input,
+SAM3PCS::instances_many(const SAM3RGBView &input,
                         const std::vector<SAM3Prompt> &prompts,
                         std::optional<float> threshold) {
   std::vector<std::vector<SAM3Instance>> results;
@@ -146,39 +146,41 @@ SAM3PCS::instances_many(const cv::Mat &input,
   return results;
 }
 
-std::pair<cv::Mat, int> SAM3PCS::segment(const cv::Mat &input,
-                                         const SAM3Prompt &prompt,
-                                         std::optional<float> threshold) {
+std::pair<SAM3Mask, int> SAM3PCS::segment(const SAM3RGBView &input,
+                                          const SAM3Prompt &prompt,
+                                          std::optional<float> threshold) {
   prepare_image(input);
   predict(prompt);
   SAM3Queries queries{};
   for (const auto &item : detections(threshold.value_or(score_threshold_)))
     queries.ids[queries.count++] = item.first;
   if (!queries.count)
-    return {cv::Mat::zeros(input.size(), CV_8UC1), 0};
+    return {SAM3Mask(input.size()), 0};
 
-  cv::Mat mask(input.size(), CV_8UC1);
+  SAM3Mask mask(input.size());
   uint8_t *pixels;
-  cuda_check(cudaMalloc(&pixels, mask.total()), "allocate union mask");
+  cuda_check(cudaMalloc(&pixels, mask.pixels.size()), "allocate union mask");
   std::unique_ptr<uint8_t, decltype(&cudaFree)> buffer(pixels, cudaFree);
-  const dim3 block(32, 8), grid((input.cols + 31) / 32, (input.rows + 7) / 8);
+  const dim3 block(32, 8),
+      grid((input.width + 31) / 32, (input.height + 7) / 8);
   postprocess_union<<<grid, block, 0, sam3_stream_>>>(
       pixels, static_cast<float *>(trt_output_buffers_map_.at("pred_masks")),
-      queries, input.cols, input.rows, mask_threshold_);
-  cuda_check(cudaMemcpyAsync(mask.data, pixels, mask.total(), cudaMemcpyDeviceToHost,
-                             sam3_stream_), "read union mask");
+      queries, input.width, input.height, mask_threshold_);
+  cuda_check(cudaMemcpyAsync(mask.pixels.data(), pixels, mask.pixels.size(),
+                             cudaMemcpyDeviceToHost, sam3_stream_),
+             "read union mask");
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync union mask");
-  return {mask, queries.count};
+  return {std::move(mask), queries.count};
 }
 
-cv::Mat SAM3PCS::instance_segmentation(const cv::Mat &input_image,
-                                       const SAM3Prompt &prompt) {
+SAM3Mask SAM3PCS::instance_segmentation(const SAM3RGBView &input_image,
+                                        const SAM3Prompt &prompt) {
   prepare_image(input_image);
   predict(prompt);
 
   // Postprocess output: uint8 label map (ids 1..SAM3_NUM_MASKS)
-  const int W = input_image.cols;
-  const int H = input_image.rows;
+  const int W = input_image.width;
+  const int H = input_image.height;
   const size_t label_bytes =
       static_cast<size_t>(W) * static_cast<size_t>(H) * sizeof(uint8_t);
   uint8_t *label_map_device = nullptr;
@@ -197,25 +199,25 @@ cv::Mat SAM3PCS::instance_segmentation(const cv::Mat &input_image,
       mask_threshold_);
 
   // Copy output to host and return
-  cv::Mat label_map_cv(H, W, CV_8UC1);
-  cuda_check(cudaMemcpyAsync(label_map_cv.data, label_map_device, label_bytes,
-                             cudaMemcpyDeviceToHost, sam3_stream_),
+  SAM3Mask labels(input_image.size());
+  cuda_check(cudaMemcpyAsync(labels.pixels.data(), label_map_device,
+                             label_bytes, cudaMemcpyDeviceToHost, sam3_stream_),
              "memcpy label_map_device -> host");
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync get_instance_masks");
   cudaFree(label_map_device);
-  return label_map_cv;
+  return labels;
 }
 
-cv::Mat SAM3PCS::semantic_segmentation(const cv::Mat &input_image,
-                                       const SAM3Prompt &prompt) {
+SAM3Mask SAM3PCS::semantic_segmentation(const SAM3RGBView &input_image,
+                                        const SAM3Prompt &prompt) {
   if (!trt_output_buffers_map_.count("semantic_seg"))
     throw std::runtime_error("This PCS plan has no semantic_seg output");
   prepare_image(input_image);
   predict(prompt);
 
   // Postprocess output: uint8 semantic map (0 or 255)
-  const int W = input_image.cols;
-  const int H = input_image.rows;
+  const int W = input_image.width;
+  const int H = input_image.height;
   const size_t out_bytes = static_cast<size_t>(W) * static_cast<size_t>(H);
 
   uint8_t *semantic_gpu = nullptr;
@@ -231,11 +233,11 @@ cv::Mat SAM3PCS::semantic_segmentation(const cv::Mat &input_image,
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync semantic kernel");
 
   // Copy output to host and return
-  cv::Mat mask_cv(H, W, CV_8UC1);
-  cuda_check(cudaMemcpyAsync(mask_cv.data, semantic_gpu, out_bytes,
+  SAM3Mask mask(input_image.size());
+  cuda_check(cudaMemcpyAsync(mask.pixels.data(), semantic_gpu, out_bytes,
                              cudaMemcpyDeviceToHost, sam3_stream_),
              "memcpy semantic to host");
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync memcpy");
   cuda_check(cudaFree(semantic_gpu), "cudaFree semantic output");
-  return mask_cv;
+  return mask;
 }

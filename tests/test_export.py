@@ -69,8 +69,7 @@ def test_custom_output(monkeypatch, tmp_path):
     destination = tmp_path / "custom.onnx"
     run = Mock()
     monkeypatch.setattr(export, "export_onnx", run)
-    monkeypatch.setattr(sys, "argv", ["sam3-export", "pcs", "--output", str(destination)])
-    export.main()
+    export.main(["pcs", "--output", str(destination)])
     run.assert_called_once_with("pcs", destination)
 
 

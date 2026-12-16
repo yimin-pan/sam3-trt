@@ -24,7 +24,7 @@ def require_bindings():
 
 @pytest.fixture(scope="module")
 def rgb():
-    import cv2
+    cv2 = pytest.importorskip("cv2", reason="OpenCV is needed to read the demo image")
 
     path = Path(__file__).resolve().parents[1] / "assets/example.png"
     return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)

@@ -23,10 +23,9 @@
 #include <NvInfer.h>
 #include <NvInferRuntime.h>
 #include <cuda_runtime.h>
-#include <opencv2/imgcodecs.hpp>
-#include <opencv2/opencv.hpp>
 
 #include "prepost.cuh"
+#include "sam3_image.h"
 
 #if defined(__GNUC__) || defined(__clang__)
 #define SAM3_UNUSED __attribute__((unused))
@@ -74,12 +73,12 @@ protected:
   void ensure_image_buffers_(int height, int width, int channels);
   void pin_image_buffers_(int height, int width, int channels);
   void unpin_image_buffers_() noexcept;
-  void preprocess_input_image_(const cv::Mat &input_image);
+  void preprocess_input_image_(const SAM3RGBView &input_image);
 
   virtual size_t tensor_nbytes_(const std::string &name, const nvinfer1::Dims &dims,
                                 size_t dtype_bytes) const;
 
-  size_t pinned_image_witdth_{0}, pinned_image_height_{0},
+  size_t pinned_image_width_{0}, pinned_image_height_{0},
       pinned_image_channels_{3}, pinned_image_bytes_{0};
   uint8_t *pinned_image_host_ptr_{nullptr}, *pinned_image_device_ptr_{nullptr};
 
