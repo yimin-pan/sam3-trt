@@ -5,8 +5,20 @@ from typing import NamedTuple
 
 import numpy as np
 
-import _sam3_trt
 from .tokenizer import load_tokenizer
+
+
+def _bindings():
+    try:
+        import _sam3_trt
+    except ModuleNotFoundError as error:
+        if error.name != "_sam3_trt":
+            raise
+        raise ImportError(
+            "Install the native runtime from the SAM 3 TRT checkout with "
+            "'python -m pip install . ./bindings'"
+        ) from error
+    return _sam3_trt
 
 
 class Instance(NamedTuple):
@@ -21,22 +33,27 @@ def _rgb(image):
     return np.ascontiguousarray(image)
 
 
+def _check_threshold(value):
+    if not 0 <= value <= 1:
+        raise ValueError("Threshold must be between zero and one")
+
+
 class Detector:
     """One serialized TensorRT context, optionally with a separate image encoder."""
 
     def __init__(self, plan, tokenizer, *, threshold=0.5, mask_threshold=0.5, encoder=None):
-        if not 0 <= threshold <= 1 or not 0 <= mask_threshold <= 1:
-            raise ValueError("Thresholds must be between zero and one")
+        _check_threshold(threshold)
+        _check_threshold(mask_threshold)
         self._lock = Lock()
         self._encode = load_tokenizer(tokenizer)
-        self._model = _sam3_trt.PCS(
+        self._model = _bindings().PCS(
             str(plan), threshold, mask_threshold, "" if encoder is None else str(encoder)
         )
 
     def instances_many(self, rgb, prompts, threshold=None):
         """A list of independent scored crops per prompt, in request order."""
-        if threshold is not None and not 0 <= threshold <= 1:
-            raise ValueError("Threshold must be between zero and one")
+        if threshold is not None:
+            _check_threshold(threshold)
         tokens = [self._encode(text) for text in prompts]
         with self._lock:
             rows = self._model.instances_many(_rgb(rgb), tokens, threshold)
@@ -59,6 +76,8 @@ class Detector:
 
     def segment(self, rgb, text_prompt, threshold=None):
         """Return the foreground union and number of accepted instances."""
+        if threshold is not None:
+            _check_threshold(threshold)
         with self._lock:
             return self._model.segment(_rgb(rgb), self._encode(text_prompt), threshold)
 
@@ -81,20 +100,27 @@ class Tracker:
             raise ValueError("Tracker mode must be box, points or refine")
         if mask_threshold is None:
             mask_threshold = 0.5 if mode == "refine" else 0.3
+        _check_threshold(mask_threshold)
         self._lock = Lock()
         self.mode = mode
-        cls = _sam3_trt.Boxes if mode == "box" else _sam3_trt.Points
+        cls = _bindings().Boxes if mode == "box" else _bindings().Points
         self._model = cls(str(plan), mask_threshold)
+        if mode != "box" and self._model.is_refinement != (mode == "refine"):
+            raise ValueError(f"Expected a {mode} plan, got {plan}")
 
     def segment(self, rgb, objects, *, prompt_size=None, prior=None):
         """Supply a binary mask as prior to refine one object with labeled clicks."""
         image = _rgb(rgb)
-        size = prompt_size or rgb.shape[1::-1]
+        size = rgb.shape[1::-1] if prompt_size is None else prompt_size
+        if len(size) != 2 or min(size) <= 0:
+            raise ValueError("Prompt width and height must be positive")
         with self._lock:
             if prior is not None:
                 if self.mode != "refine":
                     raise ValueError("Mask priors require a refinement plan")
                 prior = np.ascontiguousarray(prior, dtype=np.uint8)
+                if prior.ndim != 2 or not prior.size:
+                    raise ValueError("Expected a nonempty 2D binary prior")
             if self.mode == "box":
                 return self._model.segment(image, objects, size)
             return self._model.segment(image, objects, size, prior)

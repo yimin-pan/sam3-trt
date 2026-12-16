@@ -13,7 +13,7 @@ from sam3_trt import MODEL_DIRS
 
 NATIVE = find_spec("_sam3_trt") is not None
 if NATIVE:
-    from sam3_trt.native import Detector, Tracker
+    from sam3_trt import Detector, Tracker
 else:
     import torch
     from sam3_trt.pcs import Detector

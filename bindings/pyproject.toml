@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.10", "pybind11>=2.13"]
+requires = ["scikit-build-core>=1.0", "pybind11>=2.13"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -7,12 +7,24 @@ name = "sam3-trt-native"
 version = "0.1.0"
 description = "Optional native TensorRT runtime for sam3-tensorrt"
 requires-python = ">=3.10"
-dependencies = ["numpy", "tokenizers>=0.22"]
+dependencies = ["numpy", "tokenizers>=0.22,<1"]
 
 [tool.scikit-build]
-cmake.source-dir = ".."
 cmake.define.SAM3_BUILD_PYTHON = "ON"
-cmake.define.SAM3_WITH_TOKENIZER = "OFF"
 build.targets = ["_sam3_trt"]
 install.components = ["python"]
 wheel.packages = []
+
+# In a checkout the CMake project lives one level up. Recreate its layout
+# inside the source distribution so wheel builders need only the archive.
+[[tool.scikit-build.overrides]]
+if.from-sdist = false
+cmake.source-dir = ".."
+sdist.exclude = ["/python.cpp"]
+
+[tool.scikit-build.overrides.sdist.force-include]
+"../CMakeLists.txt" = "CMakeLists.txt"
+"../LICENSE" = "LICENSE"
+"../include" = "include"
+"../src" = "src"
+"python.cpp" = "bindings/python.cpp"

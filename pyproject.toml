@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 
 [project.optional-dependencies]
-runtime = ["torch>=2.2", "numpy", "tokenizers>=0.22"]
+runtime = ["torch>=2.2", "numpy", "tokenizers>=0.22,<1"]
 fp16 = ["onnx", "onnxconverter-common>=1.16"]
 export = [
     "torch",

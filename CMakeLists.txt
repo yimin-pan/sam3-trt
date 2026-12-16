@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.19)
 
 # Allow newer MSVC versions not yet officially supported by nvcc
 # Must be set before project() so the CUDA compiler check sees it
@@ -100,6 +100,22 @@ if(TENSORRT_NVINFER_PLUGIN_LIB)
   target_link_libraries(sam3_trt PUBLIC ${TENSORRT_NVINFER_PLUGIN_LIB})
 endif()
 
+option(SAM3_BUILD_PYTHON "Build the optional pybind11 runtime" OFF)
+if(SAM3_BUILD_PYTHON)
+  find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
+  find_package(pybind11 CONFIG REQUIRED)
+  pybind11_add_module(_sam3_trt bindings/python.cpp)
+  target_link_libraries(_sam3_trt PRIVATE sam3_trt)
+  set_target_properties(_sam3_trt PROPERTIES INSTALL_RPATH "$ORIGIN")
+  install(TARGETS _sam3_trt sam3_trt
+    LIBRARY DESTINATION . COMPONENT python EXCLUDE_FROM_ALL
+    RUNTIME DESTINATION . COMPONENT python EXCLUDE_FROM_ALL)
+  if(SKBUILD)
+    # The wheel uses Python tokenizers and ships no demos or tests.
+    return()
+  endif()
+endif()
+
 # One interactive demo. Build with trackers alone when Rust is unavailable.
 add_executable(sam3_demo examples/demo.cpp)
 target_compile_definitions(sam3_demo PRIVATE
@@ -173,18 +189,6 @@ install(TARGETS sam3_trt sam3_demo
   LIBRARY DESTINATION lib
   ARCHIVE DESTINATION lib
 )
-
-option(SAM3_BUILD_PYTHON "Build the optional pybind11 runtime" OFF)
-if(SAM3_BUILD_PYTHON)
-  find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
-  find_package(pybind11 CONFIG REQUIRED)
-  pybind11_add_module(_sam3_trt bindings/python.cpp)
-  target_link_libraries(_sam3_trt PRIVATE sam3_trt)
-  set_target_properties(_sam3_trt PROPERTIES INSTALL_RPATH "$ORIGIN")
-  install(TARGETS _sam3_trt sam3_trt
-    LIBRARY DESTINATION . COMPONENT python EXCLUDE_FROM_ALL
-    RUNTIME DESTINATION . COMPONENT python EXCLUDE_FROM_ALL)
-endif()
 
 option(SAM3_BUILD_TESTS "Build the C++ GoogleTest runtime tests" OFF)
 if(SAM3_BUILD_TESTS)

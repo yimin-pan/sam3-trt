@@ -20,9 +20,9 @@ def plan(mode):
 @pytest.fixture(scope="module")
 def native():
     pytest.importorskip("_sam3_trt", exc_type=ModuleNotFoundError)
-    from sam3_trt import native
+    import sam3_trt
 
-    return native
+    return sam3_trt
 
 
 @pytest.fixture(scope="module")
@@ -39,6 +39,50 @@ def detector(native):
     return native.Detector(plan("pcs"), tokenizer)
 
 
+def assert_mask_agreement(actual, expected):
+    assert actual.shape == expected.shape
+    assert actual.dtype == expected.dtype == np.uint8
+    union = np.count_nonzero(actual | expected)
+    assert np.count_nonzero(actual & expected) >= 0.98 * union
+
+
+def test_detector_matches_reference(native, rgb):
+    path = plan("pcs")
+    pytest.importorskip("tensorrt")
+    torch = pytest.importorskip("torch")
+    from sam3_trt.pcs import Detector as ReferenceDetector
+
+    tokenizer = os.environ.get("SAM3_TOKENIZER", MODEL_DIRS["pcs"] / "onnx/tokenizer.json")
+    prompts = ("cat", "dog")
+    reference = ReferenceDetector(path, tokenizer)
+    expected = [reference.instances(rgb, text) for text in prompts]
+    del reference  # Avoid keeping two copies of the plan resident on Jetson.
+    torch.cuda.empty_cache()
+    model = native.Detector(path, tokenizer)
+    for text, (masks, scores) in zip(prompts, expected):
+        actual, confidence = model.instances(rgb, text)
+        np.testing.assert_allclose(confidence, scores, atol=0.02, rtol=0)
+        assert actual.shape == masks.shape
+        for a, b in zip(actual, masks):
+            assert_mask_agreement(a, b)
+
+
+@pytest.mark.parametrize("mode", ["box", "points"])
+def test_tracker_matches_reference(native, rgb, mode):
+    path = plan(mode)
+    pytest.importorskip("tensorrt")
+    torch = pytest.importorskip("torch")
+    from sam3_trt.tracker import Tracker as ReferenceTracker
+
+    prompts = [[(493, 205, 1), (410, 241, 0)]] if mode == "points" else [(335, 179, 454, 313)]
+    reference = ReferenceTracker(path, mode)
+    expected = reference.segment(rgb, prompts)
+    del reference
+    torch.cuda.empty_cache()
+    assert expected.any()
+    assert_mask_agreement(native.Tracker(path, mode).segment(rgb, prompts), expected)
+
+
 def test_crops_scores_overlaps_and_ownership(detector, rgb):
     masks, scores = detector.instances(rgb, "cat")
     assert len(scores) == len(masks) > 0
@@ -53,6 +97,8 @@ def test_crops_scores_overlaps_and_ownership(detector, rgb):
     # A later call must not invalidate an earlier crop's NumPy storage.
     empty, none = detector.instances(rgb, "cat", threshold=1)
     assert empty.shape == (0, *rgb.shape[:2]) and none.shape == (0,)
+    background, zero = detector.segment(rgb, "cat", threshold=1)
+    assert zero == 0 and not background.any()
     for item, mask, score in zip(crops, masks, scores):
         x, y, w, h = item.bbox
         np.testing.assert_array_equal(item.mask, mask[y : y + h, x : x + w])
@@ -66,6 +112,9 @@ def test_crops_scores_overlaps_and_ownership(detector, rgb):
     selected, kept = detector.instances(rgb, "cat", threshold=threshold)
     np.testing.assert_array_equal(selected, masks[scores > threshold])
     np.testing.assert_allclose(kept, scores[scores > threshold])
+    union, count_at_threshold = detector.segment(rgb, "cat", threshold=threshold)
+    np.testing.assert_array_equal(union, selected.max(axis=0, initial=0))
+    assert count_at_threshold == len(selected)
     assert detector.segment(rgb, "cat")[1] == count
 
 
@@ -105,3 +154,9 @@ def test_tracker_plan(native, mode, rgb):
     labels = tracker.segment(rgb, prompts)
     assert labels.shape == rgb.shape[:2] and labels.dtype == np.uint8
     assert labels.max() == 1
+
+
+@pytest.mark.parametrize("actual,requested", [("points", "refine"), ("refine", "points")])
+def test_wrong_tracker_plan(native, actual, requested):
+    with pytest.raises(ValueError, match=requested):
+        native.Tracker(plan(actual), requested)
