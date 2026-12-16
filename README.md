@@ -37,7 +37,7 @@ For tools only, add `-Cwheel.cmake=false` to the pip command to skip the C++ ext
 <summary>Install directly from Git</summary>
 
 ```bash
-python -m pip install "sam3-tensorrt @ git+https://github.com/yimin-pan/sam3-trt.git@feat/unified-tensorrt-runtime"
+python -m pip install "sam3-tensorrt @ git+https://github.com/yimin-pan/sam3-trt.git"
 ```
 
 To build plans, use `sam3-tensorrt[export]` in the command above and run `python -m sam3_trt.build pcs`.
