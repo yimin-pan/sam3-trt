@@ -95,8 +95,10 @@ const havePlan = find('#have-plan');
 const commands = find('#commands');
 const copy = find('.copy');
 const requirements = find('#requirements');
+const languageDeps = find('#language-deps');
 const buildNote = find('#build-note');
-const exportRequirements = requirements.innerHTML;
+const checkout = commands.textContent.split('\n\n')[0];
+const pythonDeps = languageDeps.innerHTML;
 const defaultNote = buildNote.innerHTML;
 let language = 'python';
 let copyTimer;
@@ -112,35 +114,38 @@ function quickstart(next) {
   language = next;
   const python = language === 'python';
   const ready = havePlan.checked;
-  const lines = ['git clone https://github.com/yimin-pan/sam3-trt.git', 'cd sam3-trt', ''];
+  const lines = [checkout, ''];
 
-  find('#native-deps').hidden = python;
-  requirements.innerHTML = ready
-    ? (python ? 'Use Python 3.10+ with CUDA-enabled PyTorch and the TensorRT Python bindings.' : 'Use a plan built for your GPU and TensorRT version.')
-    : exportRequirements;
+  requirements.hidden = ready;
+  languageDeps.innerHTML = python
+    ? pythonDeps
+    : 'Install Git and Rust/Cargo to build the C++ text tokenizer. The demo runs without Python.';
   buildNote.innerHTML = ready
-    ? 'Put <code>model.plan</code> and <code>tokenizer.json</code> in the cloned directory or change the paths above. Each new text prompt is tokenized locally.'
+    ? 'Place a compatible <code>model.plan</code> and <code>tokenizer.json</code> in the cloned directory or adjust the paths above. Inference runs without PyTorch or the TensorRT Python bindings.'
     : defaultNote;
-  if (!ready) {
-    const extras = python ? 'export,fp16,runtime' : 'export,fp16';
-    lines.push('python -m pip install ".[' + extras + ']"', 'sam3-export pcs', 'sam3-build pcs --precision fp16');
-  } else if (python) {
-    lines.push('python -m pip install ".[runtime]" opencv-python');
+  if (python) {
+    const pkg = ready ? '.' : '".[export]"';
+    lines.push('CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=$arch" \\',
+               '  python -m pip install ' + pkg + ' ./bindings');
+  } else if (!ready) {
+    lines.push('python -m pip install ".[export]"');
   }
+  if (!ready) lines.push('sam3-export pcs', 'sam3-build pcs');
   if (!python) {
-    lines.push('cmake -S . -B build -DCMAKE_BUILD_TYPE=Release', 'cmake --build build --config Release -j');
+    lines.push('cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \\',
+               '  -DCMAKE_CUDA_ARCHITECTURES=$arch', 'cmake --build build -j');
   }
   const executable = python ? 'python examples/demo.py' : './build/sam3_demo';
   const paths = ready ? ' \\\n  --plan=model.plan --tokenizer=tokenizer.json' : '';
   lines.push(executable + ' "cat"' + paths);
   commands.replaceChildren();
-  for (const token of lines.join('\n').split(/(^\S+|"[^"]*"|https:\/\/\S+)/gm)) {
+  for (const token of lines.join('\n').split(/(^\S+|"[^"]*"|https:\/\/\S+|--\S+)/gm)) {
     if (!token) continue;
     if (/^\s/.test(token)) {
       commands.append(token);
     } else {
       const span = document.createElement('span');
-      span.className = token.startsWith('"') ? 'value' : token.startsWith('https://') ? 'url' : 'command';
+      span.className = token.startsWith('"') ? 'value' : /^(https:|--)/.test(token) ? 'argument' : 'command';
       span.textContent = token;
       commands.append(span);
     }

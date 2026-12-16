@@ -51,10 +51,10 @@
       <div class="intro">
         <div class="eyebrow">Image segmentation</div>
         <h1 id="title">SAM 3 <span>on</span> <br>TensorRT</h1>
-        <p>Segment objects with text, boxes, or points. Run the same TensorRT plans in Python and C++ on NVIDIA GPUs and Jetson.</p>
+        <p>Segment objects with text, boxes, or points. Python and C++ share one TensorRT runtime on NVIDIA GPUs and Jetson.</p>
         <div class="actions">
           <a class="button" href="#quickstart">Get started <svg class="icon" aria-hidden="true"><use href="#arrow-down"/></svg></a>
-          <a class="button secondary" href="https://github.com/yimin-pan/sam3-trt#readme">Read the docs <svg class="icon" aria-hidden="true"><use href="#arrow-up-right"/></svg></a>
+          <a class="button secondary" href="https://github.com/yimin-pan/sam3-trt/tree/feat/unified-tensorrt-runtime#readme">Read the docs <svg class="icon" aria-hidden="true"><use href="#arrow-up-right"/></svg></a>
         </div>
       </div>
 
@@ -96,8 +96,9 @@
     <section class="section wrap" id="quickstart" aria-labelledby="start-title">
       <div class="explanation">
         <h2 id="start-title">Quickstart</h2>
-        <p id="requirements">Use Python 3.10+ with CUDA-enabled PyTorch and the TensorRT Python bindings. Request access to <a href="https://huggingface.co/facebook/sam3">facebook/sam3</a> and set <code>HF_TOKEN</code> before export.</p>
-        <p id="native-deps" hidden>C++ also needs the CUDA Toolkit, TensorRT and OpenCV development libraries, CMake 3.19+ and Rust/Cargo.</p>
+        <p>Both demos need a C++17 compiler, CMake 3.19+, the CUDA Toolkit and development libraries for TensorRT and OpenCV.</p>
+        <p id="language-deps">Python calls C++ through pybind11. Use Python 3.10+ with development headers. For <code>cv2</code>, use Jetson’s system package or install <code>opencv-python</code>.</p>
+        <p id="requirements">For export, request access to <a href="https://huggingface.co/facebook/sam3">facebook/sam3</a> and set <code>HF_TOKEN</code>. Install the TensorRT Python bindings on the GPU machine that builds the plan.</p>
         <label class="switch"><input type="checkbox" id="have-plan">I already have a TensorRT plan</label>
       </div>
       <div class="commands">
@@ -110,12 +111,15 @@
         </div>
         <pre tabindex="0" aria-label="Shell commands"><code id="commands">git clone https://github.com/yimin-pan/sam3-trt.git
 cd sam3-trt
+git switch feat/unified-tensorrt-runtime
+arch=87  # Jetson Orin. Use 120 for RTX 5090.
 
-python -m pip install ".[export,fp16,runtime]"
+CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=$arch" \
+  python -m pip install ".[export]" ./bindings
 sam3-export pcs
-sam3-build pcs --precision fp16
+sam3-build pcs
 python examples/demo.py "cat"</code></pre>
-        <p class="code-note" id="build-note">Build on the target GPU. Press <code>T</code> in the demo to change the text prompt. For boxes or points, repeat the export and build steps with <code>box</code> or <code>points</code> in place of <code>pcs</code>.</p>
+        <p class="code-note" id="build-note">The Python tools export FP32 ONNX and build an FP16 plan by default. For boxes or points, replace <code>pcs</code> with <code>box</code> or <code>points</code>. Press <code>T</code> to change the text prompt.</p>
       </div>
     </section>
 

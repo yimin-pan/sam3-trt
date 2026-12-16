@@ -273,7 +273,7 @@ pre {
 }
 pre:focus-visible { outline-offset: -3px; }
 pre .command { color: #22624e; font-weight: 580; }
-pre .value, pre .url { display: inline-block; max-width: 100%; }
+pre .value, pre .argument { display: inline-block; max-width: 100%; }
 pre .value { color: #85552b; }
 .code-note { border-top: 1px solid var(--line); padding: 16px 24px; font-size: 13px; line-height: 1.65; color: var(--body); }
 #benchmarks { grid-template-rows: auto 1fr; }
