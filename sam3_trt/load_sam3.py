@@ -1,8 +1,9 @@
 """Shared helpers for loading SAM3 sub-models from the combined video checkpoint."""
 
-from transformers import Sam3VideoModel
+import torch
+from transformers import Sam3TrackerModel, Sam3TrackerProcessor, Sam3VideoModel
 from transformers.models.sam3 import Sam3Model, Sam3Processor
-from transformers import Sam3TrackerModel, Sam3TrackerProcessor
+from transformers.models.sam3_tracker.modeling_sam3_tracker import Sam3TrackerMaskDecoder
 
 
 _REPO_ID = "facebook/sam3"
@@ -29,24 +30,33 @@ def load_detector_processor():
     return Sam3Processor.from_pretrained(_REPO_ID)
 
 
-def load_tracker():
-    """Load Sam3TrackerModel with correct weights from the video checkpoint.
+class _RefinementDecoder(Sam3TrackerMaskDecoder):
+    def _get_stability_scores(self, mask_logits):
+        # A 288×288 count can overflow FP16. Averaging rows first scales both
+        # areas by the same factor and bounds each reduction by 288.
+        delta = self.dynamic_multimask_stability_delta
+        inner = (mask_logits > delta).float().mean(-1).sum(-1)
+        outer = (mask_logits > -delta).float().mean(-1).sum(-1)
+        return torch.where(outer > 0, inner / outer, 1.0)
 
-    The checkpoint stores tracker weights under ``tracker_model.*`` and the
-    shared vision encoder under ``detector_model.vision_encoder.*``.
-    """
+
+def load_tracker(*, refine=False):
+    """The tracker shares the detector's backbone and has its own feature pyramid."""
     video_model = _load_video_model()
     video_sd = video_model.state_dict()
-
-    tracker_sd = {}
-    for k, v in video_sd.items():
-        if k.startswith("tracker_model."):
-            tracker_sd[k[len("tracker_model."):]] = v
-        elif k.startswith("detector_model.vision_encoder."):
-            tracker_sd[k[len("detector_model."):]] = v
-
     tracker_model = Sam3TrackerModel(video_model.config.tracker_config)
-    tracker_model.load_state_dict(tracker_sd, strict=False)
+    if refine:
+        tracker_model.mask_decoder = _RefinementDecoder(tracker_model.mask_decoder.config)
+
+    def source_key(name):
+        if name.startswith("vision_encoder.backbone."):
+            return "detector_model." + name
+        if name.startswith("vision_encoder.neck."):
+            return "tracker_neck." + name.removeprefix("vision_encoder.neck.")
+        return "tracker_model." + name
+
+    # Skip video-only memory layers while requiring every image tracker weight.
+    tracker_model.load_state_dict({k: video_sd[source_key(k)] for k in tracker_model.state_dict()})
     return tracker_model
 
 

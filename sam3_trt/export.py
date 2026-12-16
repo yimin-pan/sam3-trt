@@ -38,7 +38,7 @@ def export_onnx(mode, output=None):
         model = ImageEncoder(load_detector())
         output_names = features
     elif mode == "refine":
-        tracker = load_tracker()
+        tracker = load_tracker(refine=True)
         model = Refinement(tracker)
         inputs.update(
             input_points=torch.ones(1, 1, 2, 2),
