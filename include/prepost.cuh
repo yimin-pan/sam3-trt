@@ -5,7 +5,6 @@
 
 #include <cuda_runtime.h>
 
-#define THREAD_COARSENING_FACTOR 2
 #define SAM3_PIXEL_NORMALIZATION 0.00392156862745098
 #define SAM3_IMG_MEAN 0.5
 #define SAM3_IMG_STD 0.5
@@ -18,6 +17,7 @@
 #define SAM3_TRACKER_NUM_MASK 3
 #define SAM3_TRACKER_MAX_OBJECTS 32
 #define SAM3_TRACKER_MAX_POINTS 32
+#define SAM3_REFINE_MAX_POINTS 128
 
 __device__ float sigmoidf(float x);
 
@@ -47,3 +47,7 @@ __global__ void postprocess_interactive_segmentation(
     const float *__restrict__ iou_scores, int result_width, int result_height,
     int mask_width, int mask_height, int num_objects, int num_masks,
     float mask_threshold);
+
+// One independent binary mask and its inclusive foreground bounds.
+__global__ void postprocess_crop(uint8_t *mask, int *bounds, const float *logits,
+                                 int width, int height, float threshold);

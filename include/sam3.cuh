@@ -43,14 +43,14 @@ static SAM3_UNUSED void cuda_check(cudaError_t err, const char *msg) {
 const static std::map<nvinfer1::DataType, size_t> NV_DTYPE_TO_SIZE = {
     {nvinfer1::DataType::kFLOAT, 4}, {nvinfer1::DataType::kHALF, 2},
     {nvinfer1::DataType::kINT8, 1},  {nvinfer1::DataType::kINT32, 4},
-    {nvinfer1::DataType::kINT64, 8},
+    {nvinfer1::DataType::kINT64, 8}, {nvinfer1::DataType::kBOOL, 1},
 };
 
 class TRTLogger : public nvinfer1::ILogger {
 public:
   void log(nvinfer1::ILogger::Severity severity,
            const char *msg) noexcept override {
-    if (severity <= nvinfer1::ILogger::Severity::kVERBOSE) {
+    if (severity <= nvinfer1::ILogger::Severity::kWARNING) {
       std::cout << "\033[1;35m [TRT] " << msg << "\033[0m\n";
     }
   }
@@ -63,7 +63,8 @@ public:
   virtual ~SAM3();
 
 protected:
-  void allocate_io_buffers_();
+  SAM3(const std::string &engine_path, const SAM3 *consumer);
+  void allocate_io_buffers_(const SAM3 *consumer);
   void load_engine_();
   void ensure_image_buffers_(int height, int width, int channels);
   void pin_image_buffers_(int height, int width, int channels);

@@ -73,7 +73,11 @@ def _compile(trt, source, *, fp16_flag, instances_only, fp32):
             raise ValueError(f"Unsupported dynamic input {tensor.name} {tensor.shape}")
         if profile is None:
             profile = builder.create_optimization_profile()
-        profile.set_shape(tensor.name, *_PROFILES[tensor.name])
+        shapes = _PROFILES[tensor.name]
+        if tensor.name in ("input_points", "input_labels") and tensor.shape[1] == 1:
+            # The refinement graph has one object and a variable click count.
+            shapes = [tuple(n if d == -1 else d for d in tensor.shape) for n in (1, 2, 128)]
+        profile.set_shape(tensor.name, *shapes)
     if profile is not None and config.add_optimization_profile(profile) < 0:
         raise RuntimeError("TensorRT rejected the tracker optimization profile")
     plan = builder.build_serialized_network(network, config)
@@ -116,7 +120,7 @@ def build_engine(onnx_path, plan_path, *, precision="fp32", instances_only=False
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", help="Model name (pcs, box, points) or path to an FP32 ONNX file")
+    parser.add_argument("source", help="Model name or path to an FP32 ONNX file")
     parser.add_argument("plan", nargs="?", type=Path, help="Output .plan file (required for an ONNX path)")
     parser.add_argument("--precision", choices=("fp16", "fp32"), default="fp32")
     parser.add_argument("--instances-only", action="store_true", help="Omit the PCS semantic output")
@@ -126,7 +130,7 @@ def main():
         root = MODEL_DIRS[source]
         source, plan = root / "onnx/model.onnx", plan or root / "trt/model.plan"
     elif plan is None:
-        parser.error("Pass pcs, box, points or both an ONNX path and a plan path")
+        parser.error("Pass a model name or both an ONNX path and a plan path")
     result = build_engine(source, plan, precision=args.precision, instances_only=args.instances_only)
     print(f"Built {result}")
 

@@ -121,3 +121,20 @@ def test_typed_conversion_preserves_float_and_integer_io(tmp_path):
     assert [v.type.tensor_type.elem_type for v in model.graph.input] == [TensorProto.INT64, TensorProto.FLOAT]
     assert model.graph.output[0].type.tensor_type.elem_type == TensorProto.FLOAT
     assert any(n.op_type == "Cast" and n.attribute[0].i == TensorProto.FLOAT16 for n in model.graph.node)
+
+
+def test_refinement_profile_keeps_single_object_and_128_clicks(trt, tmp_path):
+    builder = trt.Builder.return_value
+    network = builder.create_network.return_value
+    tensors = [
+        SimpleNamespace(name="input_points", shape=(1, 1, -1, 2)),
+        SimpleNamespace(name="input_labels", shape=(1, 1, -1)),
+    ]
+    network.num_inputs = len(tensors)
+    network.get_input.side_effect = tensors.__getitem__
+    source = tmp_path / "refine.onnx"
+    source.touch()
+    build.build_engine(source, tmp_path / "refine.plan")
+    profile = builder.create_optimization_profile.return_value
+    profile.set_shape.assert_any_call("input_points", (1, 1, 1, 2), (1, 1, 2, 2), (1, 1, 128, 2))
+    profile.set_shape.assert_any_call("input_labels", (1, 1, 1), (1, 1, 2), (1, 1, 128))

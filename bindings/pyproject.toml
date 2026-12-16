@@ -1,0 +1,18 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "pybind11>=2.13"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "sam3-trt-native"
+version = "0.1.0"
+description = "Optional native TensorRT runtime for sam3-tensorrt"
+requires-python = ">=3.10"
+dependencies = ["numpy", "tokenizers>=0.22"]
+
+[tool.scikit-build]
+cmake.source-dir = ".."
+cmake.define.SAM3_BUILD_PYTHON = "ON"
+cmake.define.SAM3_WITH_TOKENIZER = "OFF"
+build.targets = ["_sam3_trt"]
+install.components = ["python"]
+wheel.packages = []

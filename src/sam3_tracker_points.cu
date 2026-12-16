@@ -57,7 +57,7 @@ std::pair<size_t, size_t> multi_object_shape(
     max_m = std::max(max_m, points_per_object[i].size());
   }
   const size_t n = points_per_object.size();
-  if (n > SAM3_TRACKER_MAX_OBJECTS || max_m > SAM3_TRACKER_MAX_POINTS) {
+  if (n > SAM3_TRACKER_MAX_OBJECTS || max_m > (n == 1 ? SAM3_REFINE_MAX_POINTS : SAM3_TRACKER_MAX_POINTS)) {
     throw std::invalid_argument("N or M exceeds tracker engine limits");
   }
   return {n, max_m};
@@ -75,7 +75,7 @@ SAM3TrackerPointsInput::SAM3TrackerPointsInput(size_t n_points_objects,
     throw std::invalid_argument("points input must contain at least one point");
   }
   if (points_n_ > SAM3_TRACKER_MAX_OBJECTS ||
-      points_m_ > SAM3_TRACKER_MAX_POINTS) {
+      points_m_ > (points_n_ == 1 ? SAM3_REFINE_MAX_POINTS : SAM3_TRACKER_MAX_POINTS)) {
     throw std::invalid_argument("N or M exceeds tracker engine limits");
   }
 }
@@ -279,8 +279,36 @@ void SAM3TrackerPoints::set_tracker_input_(
 }
 
 cv::Mat SAM3TrackerPoints::interactive_segmentation(
-    const cv::Mat &input_image, const SAM3TrackerPointsInput &points_input) {
-  preprocess_input_image_(input_image);
+    const cv::Mat &input_image, const SAM3TrackerPointsInput &points_input,
+    const cv::Mat &prior) {
+  const bool refine = trt_input_buffers_map_.count("prior");
+  if (!refine && (!prior.empty() || points_input.m() > SAM3_TRACKER_MAX_POINTS))
+    throw std::invalid_argument("Mask priors and more than 32 clicks require a refinement plan");
+  if (refine && points_input.n() != 1)
+    throw std::invalid_argument("A refinement plan accepts one object");
+
   set_tracker_input_(points_input);
+  if (refine) {
+    const auto dims = trt_input_dims_map_.at("prior");
+    cv::Mat logits = cv::Mat::zeros(dims.d[2], dims.d[3], CV_32F);
+    const bool has_prior = !prior.empty();
+    if (has_prior) {
+      cv::Mat binary;
+      cv::compare(prior, 0, binary, cv::CMP_NE);
+      cv::Mat resized;
+      cv::resize(binary, resized, logits.size(), 0, 0, cv::INTER_AREA);
+      resized.convertTo(logits, CV_32F, 16.0 / 255.0, -8.0);
+    }
+    auto upload = [this](const char *name, const void *src, size_t bytes) {
+      if (is_zerocopy_)
+        std::memcpy(trt_host_buffers_map_.at(name), src, bytes);
+      else
+        cuda_check(cudaMemcpyAsync(trt_input_buffers_map_.at(name), src, bytes,
+                                   cudaMemcpyHostToDevice, sam3_stream_), name);
+    };
+    upload("prior", logits.data, logits.total() * sizeof(float));
+    upload("has_prior", &has_prior, sizeof(has_prior));
+  }
+  preprocess_input_image_(input_image);
   return inference(input_image, points_input.n());
 }

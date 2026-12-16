@@ -2,16 +2,22 @@
 
 import argparse
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 from time import perf_counter
 
 import cv2
 import numpy as np
-import torch
 
 from sam3_trt import MODEL_DIRS
-from sam3_trt.pcs import Detector
-from sam3_trt.tracker import Tracker
+
+NATIVE = find_spec("_sam3_trt") is not None
+if NATIVE:
+    from sam3_trt.native import Detector, Tracker
+else:
+    import torch
+    from sam3_trt.pcs import Detector
+    from sam3_trt.tracker import Tracker
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,7 +55,8 @@ class Models:
                 raise FileNotFoundError(f"Missing plan. Run sam3-export {kind} and sam3-build {kind}")
             if self.model is not None:
                 self.model = self.kind = None
-                torch.cuda.empty_cache()
+                if not NATIVE:
+                    torch.cuda.empty_cache()
             if kind == "pcs":
                 self.model = Detector(path, self.tokenizer, threshold=0.3)
             else:

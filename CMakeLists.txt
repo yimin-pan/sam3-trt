@@ -55,19 +55,16 @@ if(WIN32)
   file(GLOB TENSORRT_LIB_FILES "${TENSORRT_ROOT}/lib/*.lib")
   set(TENSORRT_NVINFER_LIB "")
   set(TENSORRT_NVINFER_PLUGIN_LIB "")
-  set(TENSORRT_NVONNXPARSER_LIB "")
   foreach(lib ${TENSORRT_LIB_FILES})
     get_filename_component(libname "${lib}" NAME_WE)
     if(libname MATCHES "^nvinfer_plugin")
       set(TENSORRT_NVINFER_PLUGIN_LIB "${lib}")
-    elseif(libname MATCHES "^nvonnxparser")
-      set(TENSORRT_NVONNXPARSER_LIB "${lib}")
     elseif(libname MATCHES "^nvinfer" AND NOT libname MATCHES "plugin|lean|dispatch|vc_")
       set(TENSORRT_NVINFER_LIB "${lib}")
     endif()
   endforeach()
-  if(NOT TENSORRT_NVINFER_LIB OR NOT TENSORRT_NVINFER_PLUGIN_LIB OR NOT TENSORRT_NVONNXPARSER_LIB)
-    message(FATAL_ERROR "Could not find TensorRT libraries (nvinfer*, nvinfer_plugin*, nvonnxparser*) in ${TENSORRT_ROOT}/lib")
+  if(NOT TENSORRT_NVINFER_LIB OR NOT TENSORRT_NVINFER_PLUGIN_LIB)
+    message(FATAL_ERROR "Could not find TensorRT libraries (nvinfer*, nvinfer_plugin*) in ${TENSORRT_ROOT}/lib")
   endif()
 else()
   find_path(TENSORRT_INCLUDE_DIR NvInfer.h
@@ -76,57 +73,32 @@ else()
     HINTS /usr/lib/x86_64-linux-gnu /usr/lib /usr/local/lib)
   find_library(TENSORRT_NVINFER_PLUGIN_LIB nvinfer_plugin
     HINTS /usr/lib/x86_64-linux-gnu /usr/lib /usr/local/lib)
-  find_library(TENSORRT_NVONNXPARSER_LIB nvonnxparser
-    HINTS /usr/lib/x86_64-linux-gnu /usr/lib /usr/local/lib)
 endif()
-if(NOT TENSORRT_INCLUDE_DIR OR NOT TENSORRT_NVINFER_LIB OR NOT TENSORRT_NVONNXPARSER_LIB)
+if(NOT TENSORRT_INCLUDE_DIR OR NOT TENSORRT_NVINFER_LIB)
   message(FATAL_ERROR "TensorRT headers/libraries not found.")
 endif()
 
-# CUDA preprocess/postprocess kernels (STATIC so __global__ stubs link into each .so that needs them)
-add_library(sam3_prepost STATIC src/prepost.cu)
-set_target_properties(sam3_prepost PROPERTIES
-  CUDA_SEPARABLE_COMPILATION ON
-  POSITION_INDEPENDENT_CODE ON
-)
-target_include_directories(sam3_prepost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(sam3_prepost PRIVATE CUDA::cudart)
-
-# Shared TensorRT/CUDA runtime base used by SAM3 and SAM3 tracker.
-add_library(sam3_trt_base STATIC src/sam3.cu)
-set_target_properties(sam3_trt_base PROPERTIES
-  CUDA_SEPARABLE_COMPILATION ON
-  POSITION_INDEPENDENT_CODE ON
-)
-target_include_directories(sam3_trt_base PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_include_directories(sam3_trt_base SYSTEM PRIVATE
-  ${OpenCV_INCLUDE_DIRS}
-  ${TENSORRT_INCLUDE_DIR}
-)
-target_link_libraries(sam3_trt_base PRIVATE CUDA::cudart ${TENSORRT_NVINFER_LIB} ${OpenCV_LIBRARIES})
-
-add_library(sam3_trt SHARED src/sam3_pcs.cu)
-add_library(sam3_tracker_trt SHARED
+# Register each CUDA kernel once, even when a process uses both detector
+# and tracker. Keep the former tracker CMake target for downstream builds.
+add_library(sam3_trt SHARED
+  src/prepost.cu
+  src/sam3.cu
+  src/sam3_pcs.cu
   src/sam3_tracker_base.cu
   src/sam3_tracker_box.cu
   src/sam3_tracker_points.cu
 )
-foreach(target IN ITEMS sam3_trt sam3_tracker_trt)
-  set_target_properties(${target} PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
-  if(WIN32)
-    target_compile_definitions(${target} PRIVATE SAM3_TRT_EXPORTS)
-    target_link_options(${target} PRIVATE "/IMPLIB:$<TARGET_LINKER_FILE:${target}>")
-  endif()
-  target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-  target_include_directories(${target} SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS} ${TENSORRT_INCLUDE_DIR})
-  target_link_libraries(${target}
-    PRIVATE sam3_prepost sam3_trt_base
-    PUBLIC CUDA::cudart ${TENSORRT_NVINFER_LIB} ${TENSORRT_NVONNXPARSER_LIB} ${OpenCV_LIBRARIES}
-  )
-  if(TENSORRT_NVINFER_PLUGIN_LIB)
-    target_link_libraries(${target} PUBLIC ${TENSORRT_NVINFER_PLUGIN_LIB})
-  endif()
-endforeach()
+add_library(sam3_tracker_trt ALIAS sam3_trt)
+set_target_properties(sam3_trt PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+if(WIN32)
+  target_compile_definitions(sam3_trt PRIVATE SAM3_TRT_EXPORTS)
+endif()
+target_include_directories(sam3_trt PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(sam3_trt SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS} ${TENSORRT_INCLUDE_DIR})
+target_link_libraries(sam3_trt PUBLIC CUDA::cudart ${TENSORRT_NVINFER_LIB} ${OpenCV_LIBRARIES})
+if(TENSORRT_NVINFER_PLUGIN_LIB)
+  target_link_libraries(sam3_trt PUBLIC ${TENSORRT_NVINFER_PLUGIN_LIB})
+endif()
 
 # One interactive demo. Build with trackers alone when Rust is unavailable.
 add_executable(sam3_demo examples/demo.cpp)
@@ -137,7 +109,7 @@ target_compile_definitions(sam3_demo PRIVATE
   SAM3_TRACKER_BOX_DEFAULT_PLAN_PATH="${SAM3_TRACKER_BOX_DEFAULT_PLAN_PATH}"
   SAM3_TRACKER_POINTS_DEFAULT_PLAN_PATH="${SAM3_TRACKER_POINTS_DEFAULT_PLAN_PATH}"
 )
-target_link_libraries(sam3_demo PRIVATE sam3_tracker_trt)
+target_link_libraries(sam3_demo PRIVATE sam3_trt)
 
 add_executable(test_demo EXCLUDE_FROM_ALL tests/test_demo.cpp)
 target_include_directories(test_demo PRIVATE examples ${OpenCV_INCLUDE_DIRS})
@@ -162,7 +134,7 @@ if(SAM3_WITH_TOKENIZER)
   install(FILES include/sam3_tokenizer.h DESTINATION include)
 
   target_compile_definitions(sam3_demo PRIVATE SAM3_WITH_TOKENIZER)
-  target_link_libraries(sam3_demo PRIVATE sam3_trt sam3_tokenizer)
+  target_link_libraries(sam3_demo PRIVATE sam3_tokenizer)
   add_executable(test_tokenizer EXCLUDE_FROM_ALL tests/test_tokenizer.cpp)
   target_link_libraries(test_tokenizer PRIVATE sam3_tokenizer)
 endif()
@@ -196,8 +168,30 @@ install(FILES
   include/sam3_tracker_points.cuh
   DESTINATION include
 )
-install(TARGETS sam3_trt sam3_tracker_trt sam3_demo
+install(TARGETS sam3_trt sam3_demo
   RUNTIME DESTINATION bin
   LIBRARY DESTINATION lib
   ARCHIVE DESTINATION lib
 )
+
+option(SAM3_BUILD_PYTHON "Build the optional pybind11 runtime" OFF)
+if(SAM3_BUILD_PYTHON)
+  find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
+  find_package(pybind11 CONFIG REQUIRED)
+  pybind11_add_module(_sam3_trt bindings/python.cpp)
+  target_link_libraries(_sam3_trt PRIVATE sam3_trt)
+  set_target_properties(_sam3_trt PROPERTIES INSTALL_RPATH "$ORIGIN")
+  install(TARGETS _sam3_trt sam3_trt
+    LIBRARY DESTINATION . COMPONENT python EXCLUDE_FROM_ALL
+    RUNTIME DESTINATION . COMPONENT python EXCLUDE_FROM_ALL)
+endif()
+
+option(SAM3_BUILD_TESTS "Build the C++ GoogleTest runtime tests" OFF)
+if(SAM3_BUILD_TESTS)
+  enable_testing()
+  find_package(GTest REQUIRED)
+  add_executable(test_runtime tests/test_runtime.cpp)
+  target_compile_definitions(test_runtime PRIVATE DEFAULT_IMAGE_PATH="${DEFAULT_IMAGE_PATH}")
+  target_link_libraries(test_runtime PRIVATE sam3_trt GTest::gtest_main)
+  add_test(NAME runtime COMMAND test_runtime)
+endif()

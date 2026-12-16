@@ -5,7 +5,7 @@ __device__ float sigmoidf(float x) { return 1.0f / (1.0f + expf(-x)); }
 __device__ float bilinear_interpolate_logit(const float *mask, int mask_width,
                                             int mask_height, int x, int y,
                                             int result_width,
-                                            int result_height) {
+                                            int result_height, bool probabilities = false) {
   const float src_x =
       ((static_cast<float>(x) + 0.5f) * static_cast<float>(mask_width) /
        static_cast<float>(result_width)) -
@@ -28,63 +28,58 @@ __device__ float bilinear_interpolate_logit(const float *mask, int mask_width,
   const float dx = sx - static_cast<float>(x0);
   const float dy = sy - static_cast<float>(y0);
 
-  const float v00 = mask[y0 * mask_width + x0];
-  const float v01 = mask[y0 * mask_width + x1];
-  const float v10 = mask[y1 * mask_width + x0];
-  const float v11 = mask[y1 * mask_width + x1];
+  float v00 = mask[y0 * mask_width + x0];
+  float v01 = mask[y0 * mask_width + x1];
+  float v10 = mask[y1 * mask_width + x0];
+  float v11 = mask[y1 * mask_width + x1];
 
+  if (probabilities) {
+    v00 = sigmoidf(v00);
+    v01 = sigmoidf(v01);
+    v10 = sigmoidf(v10);
+    v11 = sigmoidf(v11);
+  }
   const float top = v00 + dx * (v01 - v00);
   const float bottom = v10 + dx * (v11 - v10);
   return top + dy * (bottom - top);
 }
 
+// Separable antialiased bilinear resize with uint8 rounding after each
+// direction, matching the SAM 3 processor. Each thread emits one RGB pixel.
 __global__ void preprocess(uint8_t *src, float *dst, int src_width,
                            int src_height, int src_channels) {
-  int dstX = blockIdx.x * blockDim.x + threadIdx.x;
-  int dstY = blockIdx.y * blockDim.y + threadIdx.y;
+  const int x = blockIdx.x * blockDim.x + threadIdx.x;
+  const int y = blockIdx.y * blockDim.y + threadIdx.y;
+  if (x >= SAM3_INPUT_WIDTH || y >= SAM3_INPUT_HEIGHT)
+    return;
 
-  int dst_min_x = dstX * THREAD_COARSENING_FACTOR;
-  int dst_min_y = dstY * THREAD_COARSENING_FACTOR;
-
-  if (dst_min_x < SAM3_INPUT_WIDTH && dst_min_y < SAM3_INPUT_HEIGHT) {
-    int dst_channel_stride = SAM3_INPUT_WIDTH * SAM3_INPUT_HEIGHT;
-
-#pragma unroll
-    for (int ix = 0; ix < THREAD_COARSENING_FACTOR; ix++) {
-#pragma unroll
-      for (int iy = 0; iy < THREAD_COARSENING_FACTOR; iy++) {
-        int dst_loc_x = dstX * THREAD_COARSENING_FACTOR + ix;
-        int dst_loc_y = dstY * THREAD_COARSENING_FACTOR + iy;
-
-        if (dst_loc_x >= SAM3_INPUT_WIDTH || dst_loc_y >= SAM3_INPUT_HEIGHT)
-          continue;
-
-        int src_loc_x = src_width * dst_loc_x / SAM3_INPUT_WIDTH;
-        src_loc_x = min(src_loc_x, src_width - 1);
-        int src_loc_y = src_height * dst_loc_y / SAM3_INPUT_HEIGHT;
-        src_loc_y = min(src_loc_y, src_height - 1);
-
-        int dst_loc = dst_loc_y * SAM3_INPUT_WIDTH + dst_loc_x;
-        int src_loc = (src_loc_y * src_width + src_loc_x) * src_channels;
-
-        float dr =
-            (static_cast<float>(src[src_loc]) * SAM3_PIXEL_NORMALIZATION -
-             SAM3_IMG_MEAN) /
-            SAM3_IMG_STD;
-        float dg =
-            (static_cast<float>(src[src_loc + 1]) * SAM3_PIXEL_NORMALIZATION -
-             SAM3_IMG_MEAN) /
-            SAM3_IMG_STD;
-        float db =
-            (static_cast<float>(src[src_loc + 2]) * SAM3_PIXEL_NORMALIZATION -
-             SAM3_IMG_MEAN) /
-            SAM3_IMG_STD;
-
-        dst[dst_loc] = dr;
-        dst[dst_loc + dst_channel_stride] = dg;
-        dst[dst_loc + 2 * dst_channel_stride] = db;
-      }
+  const float sx = float(src_width) / SAM3_INPUT_WIDTH;
+  const float sy = float(src_height) / SAM3_INPUT_HEIGHT;
+  const float cx = (x + .5f) * sx - .5f;
+  const float cy = (y + .5f) * sy - .5f;
+  const float rx = fmaxf(1.f, sx), ry = fmaxf(1.f, sy);
+  const int left = max(0, int(ceilf(cx - rx)));
+  const int right = min(src_width - 1, int(floorf(cx + rx)));
+  const int top = max(0, int(ceilf(cy - ry)));
+  const int bottom = min(src_height - 1, int(floorf(cy + ry)));
+  float color[3] = {}, total = 0;
+  for (int v = top; v <= bottom; ++v) {
+    const float wy = fmaxf(0.f, 1.f - fabsf(v - cy) / ry);
+    float row[3] = {}, weight = 0;
+    for (int u = left; u <= right; ++u) {
+      const float wx = fmaxf(0.f, 1.f - fabsf(u - cx) / rx);
+      const auto *pixel = src + (v * src_width + u) * src_channels;
+      for (int c = 0; c < 3; ++c)
+        row[c] += wx * pixel[c];
+      weight += wx;
     }
+    for (int c = 0; c < 3; ++c)
+      color[c] += wy * floorf(row[c] / weight + .5f);
+    total += wy;
+  }
+  for (int c = 0; c < 3; ++c) {
+    const float value = floorf(color[c] / total + .5f);
+    dst[(c * SAM3_INPUT_HEIGHT + y) * SAM3_INPUT_WIDTH + x] = value / 127.5f - 1.f;
   }
 }
 
@@ -171,4 +166,28 @@ __global__ void postprocess_interactive_segmentation(
     break;
   }
   label_map[pixel_idx] = label;
+}
+
+// One warp per row tile. Only the first lane updates the bounding rectangle.
+__global__ void postprocess_crop(uint8_t *mask, int *bounds, const float *logits,
+                                 int width, int height, float threshold) {
+  const int left = blockIdx.x * 32;
+  const int x = left + threadIdx.x;
+  const int y = blockIdx.y * blockDim.y + threadIdx.y;
+  if (y >= height)
+    return;
+  bool on = false;
+  if (x < width) {
+    // Match Detector.instances(): resize probabilities, then binarize.
+    on = bilinear_interpolate_logit(logits, SAM3_OUTMASK_WIDTH, SAM3_OUTMASK_HEIGHT,
+                                     x, y, width, height, true) > threshold;
+    mask[y * width + x] = on ? 255 : 0;
+  }
+  const unsigned bits = __ballot_sync(0xffffffff, on);
+  if (threadIdx.x == 0 && bits) {
+    atomicMin(bounds, left + __ffs(bits) - 1);
+    atomicMin(bounds + 1, y);
+    atomicMax(bounds + 2, left + 31 - __clz(bits));
+    atomicMax(bounds + 3, y);
+  }
 }

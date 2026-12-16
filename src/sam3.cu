@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstring>
 
-SAM3::SAM3(const std::string &engine_path) : engine_path_(engine_path) {
+SAM3::SAM3(const std::string &engine_path) : SAM3(engine_path, nullptr) {}
+
+SAM3::SAM3(const std::string &engine_path, const SAM3 *consumer) : engine_path_(engine_path) {
   trt_runtime_ = std::unique_ptr<nvinfer1::IRuntime>(
       nvinfer1::createInferRuntime(trt_logger));
   if (!trt_runtime_)
@@ -33,7 +35,7 @@ SAM3::SAM3(const std::string &engine_path) : engine_path_(engine_path) {
   is_zerocopy_ = (is_integrated > 0);
 
   cuda_check(cudaStreamCreate(&sam3_stream_), "creating CUDA stream for SAM3");
-  allocate_io_buffers_();
+  allocate_io_buffers_(consumer);
 }
 
 SAM3::~SAM3() {
@@ -115,8 +117,8 @@ void SAM3::preprocess_input_image_(const cv::Mat &input_image) {
                   static_cast<size_t>(input_image.cols) * 3);
     }
   }
-  const unsigned tile_width = THREAD_COARSENING_FACTOR * bsize_.x;
-  const unsigned tile_height = THREAD_COARSENING_FACTOR * bsize_.y;
+  const unsigned tile_width = bsize_.x;
+  const unsigned tile_height = bsize_.y;
   gsize_.x = (SAM3_INPUT_WIDTH + tile_width - 1) / tile_width;
   gsize_.y = (SAM3_INPUT_HEIGHT + tile_height - 1) / tile_height;
   if (!is_zerocopy_) {
@@ -163,7 +165,7 @@ size_t SAM3::tensor_nbytes_(const std::string &name, const nvinfer1::Dims &dims,
     if (name == "input_labels") {
       return dtype_bytes * SAM3_TRACKER_MAX_OBJECTS * SAM3_TRACKER_MAX_POINTS;
     }
-    if (name == "pred_masks") {
+    if (name == "pred_masks" && dims.d[1] == -1) {
       return dtype_bytes * SAM3_TRACKER_MAX_OBJECTS * SAM3_TRACKER_NUM_MASK *
              SAM3_OUTMASK_WIDTH * SAM3_OUTMASK_HEIGHT;
     }
@@ -179,7 +181,7 @@ size_t SAM3::tensor_nbytes_(const std::string &name, const nvinfer1::Dims &dims,
   return nbytes;
 }
 
-void SAM3::allocate_io_buffers_() {
+void SAM3::allocate_io_buffers_(const SAM3 *consumer) {
   const int nb_io = trt_engine_->getNbIOTensors();
   for (int io_idx = 0; io_idx < nb_io; ++io_idx) {
     const char *name = trt_engine_->getIOTensorName(io_idx);
@@ -191,6 +193,17 @@ void SAM3::allocate_io_buffers_() {
         tensor_nbytes_(name, dims, NV_DTYPE_TO_SIZE.at(dtype));
     trt_input_dims_map_[name] = dims;
 
+    // A split encoder writes directly into the decoder's feature buffers.
+    // Borrowed addresses stay out of the owning allocation maps.
+    if (consumer && mode == nvinfer1::TensorIOMode::kOUTPUT) {
+      auto target = consumer->trt_input_dims_map_.at(name);
+      if (target.nbDims != dims.nbDims ||
+          !std::equal(dims.d, dims.d + dims.nbDims, target.d) ||
+          dtype != consumer->trt_engine_->getTensorDataType(name))
+        throw std::runtime_error(std::string("Incompatible image feature: ") + name);
+      trt_ctx_->setTensorAddress(name, consumer->trt_input_buffers_map_.at(name));
+      continue;
+    }
     void *gpu_buf = nullptr;
     if (is_zerocopy_) {
       void *host_buf = nullptr;

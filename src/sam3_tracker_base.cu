@@ -30,12 +30,19 @@ cv::Mat SAM3TrackerBase::inference(const cv::Mat &input_image,
 
   dim3 block(16, 16, 1);
   dim3 grid((W + block.x - 1) / block.x, (H + block.y - 1) / block.y);
-  postprocess_interactive_segmentation<<<grid, block, 0, sam3_stream_>>>(
-      label_map_device,
-      static_cast<const float *>(trt_output_buffers_map_["pred_masks"]),
-      static_cast<const float *>(trt_output_buffers_map_["iou_scores"]), W, H,
-      SAM3_OUTMASK_WIDTH, SAM3_OUTMASK_HEIGHT, static_cast<int>(n_objects),
-      SAM3_TRACKER_NUM_MASK, mask_threshold_);
+  auto *logits = static_cast<const float *>(trt_output_buffers_map_.at("pred_masks"));
+  if (trt_input_buffers_map_.count("prior")) {
+    // Single-mask decoder has no IoU head. Return a 0/255 foreground mask.
+    postprocess_semantic_segmentation<<<grid, block, 0, sam3_stream_>>>(
+        label_map_device, logits, W, H, SAM3_OUTMASK_WIDTH, SAM3_OUTMASK_HEIGHT,
+        mask_threshold_);
+  } else {
+    postprocess_interactive_segmentation<<<grid, block, 0, sam3_stream_>>>(
+        label_map_device, logits,
+        static_cast<const float *>(trt_output_buffers_map_.at("iou_scores")), W, H,
+        SAM3_OUTMASK_WIDTH, SAM3_OUTMASK_HEIGHT, static_cast<int>(n_objects),
+        SAM3_TRACKER_NUM_MASK, mask_threshold_);
+  }
 
   cv::Mat label_map_cv(H, W, CV_8UC1);
   cuda_check(cudaMemcpyAsync(label_map_cv.data, label_map_device, label_bytes,
