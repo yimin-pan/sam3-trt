@@ -119,18 +119,21 @@ function quickstart(next) {
   requirements.hidden = ready;
   languageDeps.innerHTML = python
     ? pythonDeps
-    : 'Install Git and Rust/Cargo to build the C++ text tokenizer. The demo runs without Python.';
+    : 'Use pip 25.1+, CMake 3.19+, Git and Rust/Cargo. The <code>cpp</code> group installs CUDA and TensorRT on Linux x86-64. CMake finds or builds OpenCV. The Linux demo needs GTK or Qt5.';
   buildNote.innerHTML = ready
     ? 'Place a compatible <code>model.plan</code> and <code>tokenizer.json</code> in the cloned directory or adjust the paths above. Inference runs without PyTorch or the TensorRT Python bindings.'
     : defaultNote;
+  if (!ready) lines.push('export HF_TOKEN="hf_your_token_here"');
   if (python) {
-    lines.push(ready ? 'python -m pip install .' : 'python -m pip install ".[export]"');
-  } else if (!ready) {
-    lines.push('python -m pip install -Cwheel.cmake=false ".[export]"');
+    lines.push(ready ? 'python -m pip install ".[demo]"' : 'python -m pip install ".[export,demo]"');
+  } else {
+    lines.push(ready ? 'python -m pip install --group cpp'
+                     : 'python -m pip install --group cpp -Cwheel.cmake=false ".[export]"');
   }
-  if (!ready) lines.push('sam3-build pcs');
+  if (!ready) lines.push('python sam3_trt/build.py pcs');
   if (!python) {
-    lines.push('cmake -S . -B build -DCMAKE_BUILD_TYPE=Release', 'cmake --build build -j');
+    lines.push('cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSAM3_BUILD_DEMO=ON',
+               'cmake --build build -j');
   }
   const executable = python ? 'python examples/demo.py' : './build/sam3_demo';
   const paths = ready ? ' \\\n  --plan=model.plan --tokenizer=tokenizer.json' : '';
