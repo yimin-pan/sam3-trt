@@ -134,6 +134,9 @@ void SAM3TrackerBox::set_tracker_input_(const SAM3TrackerBoxInput &box_input) {
 cv::Mat
 SAM3TrackerBox::interactive_segmentation(const cv::Mat &input_image,
                                          const SAM3TrackerBoxInput &box_input) {
+  if (box_input.n() > SAM3_TRACKER_MAX_OBJECTS)
+    throw std::invalid_argument("Too many boxes. Limit is " +
+                                std::to_string(SAM3_TRACKER_MAX_OBJECTS));
   preprocess_input_image_(input_image);
   set_tracker_input_(box_input);
   return inference(input_image, box_input.n());

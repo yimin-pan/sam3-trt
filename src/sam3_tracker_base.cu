@@ -8,14 +8,15 @@ SAM3TrackerBase::~SAM3TrackerBase() = default;
 
 cv::Mat SAM3TrackerBase::inference(const cv::Mat &input_image,
                                    size_t n_objects) {
-  trt_ctx_->enqueueV3(sam3_stream_);
-  cuda_check(cudaStreamSynchronize(sam3_stream_), "sync after enqueue");
-
   if (n_objects == 0 || n_objects > SAM3_TRACKER_MAX_OBJECTS) {
     throw std::runtime_error(
         std::string("interactive_segmentation: object count n must be in 1..") +
         std::to_string(SAM3_TRACKER_MAX_OBJECTS));
   }
+
+  if (!trt_ctx_->enqueueV3(sam3_stream_))
+    throw std::runtime_error("Tracker TensorRT execution failed");
+  cuda_check(cudaStreamSynchronize(sam3_stream_), "sync after enqueue");
 
   const int W = input_image.cols;
   const int H = input_image.rows;

@@ -8,11 +8,22 @@ version = "0.1.0"
 description = "Segment Anything 3 (SAM 3) — TensorRT inference and ONNX export"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = [
+
+[project.optional-dependencies]
+runtime = ["torch>=2.2", "numpy", "tokenizers>=0.22"]
+fp16 = ["onnx", "onnxconverter-common>=1.16"]
+export = [
     "torch",
     "torchvision",
     "onnx",
     "onnxscript",
-    "transformers<=5.3.0",
+    "transformers==5.3.0",
     "opencv-python",
 ]
+
+[project.scripts]
+sam3-export = "sam3_trt.export:main"
+sam3-build = "sam3_trt.build:main"
+
+[tool.setuptools]
+packages = ["sam3_trt"]

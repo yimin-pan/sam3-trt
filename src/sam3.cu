@@ -4,13 +4,17 @@
 #include <cstring>
 
 SAM3::SAM3(const std::string &engine_path) : engine_path_(engine_path) {
-  cuda_check(cudaStreamCreate(&sam3_stream_), "creating CUDA stream for SAM3");
-
   trt_runtime_ = std::unique_ptr<nvinfer1::IRuntime>(
       nvinfer1::createInferRuntime(trt_logger));
+  if (!trt_runtime_)
+    throw std::runtime_error("Cannot create TensorRT runtime");
   load_engine_();
+  if (!trt_engine_)
+    throw std::runtime_error("Cannot deserialize TensorRT plan " + engine_path_);
   trt_ctx_ = std::unique_ptr<nvinfer1::IExecutionContext>(
       trt_engine_->createExecutionContext());
+  if (!trt_ctx_)
+    throw std::runtime_error("Cannot create TensorRT execution context");
   const int nb_io = trt_engine_->getNbIOTensors();
   for (int io_idx = 0; io_idx < nb_io; ++io_idx) {
     const char *name = trt_engine_->getIOTensorName(io_idx);
@@ -28,6 +32,7 @@ SAM3::SAM3(const std::string &engine_path) : engine_path_(engine_path) {
              " checking for zero-copy property");
   is_zerocopy_ = (is_integrated > 0);
 
+  cuda_check(cudaStreamCreate(&sam3_stream_), "creating CUDA stream for SAM3");
   allocate_io_buffers_();
 }
 
@@ -95,8 +100,8 @@ void SAM3::pin_image_buffers_(int height, int width, int channels) {
 }
 
 void SAM3::preprocess_input_image_(const cv::Mat &input_image) {
-  if (input_image.empty()) {
-    throw std::runtime_error("received empty image.");
+  if (input_image.empty() || input_image.type() != CV_8UC3) {
+    throw std::runtime_error("Expected a nonempty CV_8UC3 RGB image.");
   }
   ensure_image_buffers_(input_image.rows, input_image.cols,
                         input_image.channels());
@@ -110,10 +115,10 @@ void SAM3::preprocess_input_image_(const cv::Mat &input_image) {
                   static_cast<size_t>(input_image.cols) * 3);
     }
   }
-  gsize_.x =
-      (SAM3_INPUT_WIDTH + bsize_.x - 1) / (THREAD_COARSENING_FACTOR * bsize_.x);
-  gsize_.y = (SAM3_INPUT_HEIGHT + bsize_.y - 1) /
-             (THREAD_COARSENING_FACTOR * bsize_.y);
+  const unsigned tile_width = THREAD_COARSENING_FACTOR * bsize_.x;
+  const unsigned tile_height = THREAD_COARSENING_FACTOR * bsize_.y;
+  gsize_.x = (SAM3_INPUT_WIDTH + tile_width - 1) / tile_width;
+  gsize_.y = (SAM3_INPUT_HEIGHT + tile_height - 1) / tile_height;
   if (!is_zerocopy_) {
     cuda_check(cudaMemcpyAsync(pinned_image_device_ptr_, pinned_image_host_ptr_,
                                pinned_image_bytes_, cudaMemcpyHostToDevice,

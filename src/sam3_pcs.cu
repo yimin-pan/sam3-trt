@@ -1,6 +1,8 @@
 #include "sam3_pcs.cuh"
 
+#include <algorithm>
 #include <cstring>
+#include <initializer_list>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -8,15 +10,37 @@
 SAM3PCS::SAM3PCS(const std::string &engine_path, float score_threshold,
                  float mask_threshold)
     : SAM3(engine_path), mask_threshold_(mask_threshold),
-      score_threshold_(score_threshold) {}
+      score_threshold_(score_threshold) {
+  // The CUDA kernels and token copies use fixed sizes and element types.
+  auto require = [this](const char *name, nvinfer1::DataType type,
+                        std::initializer_list<int> shape) {
+    const auto dims = trt_engine_->getTensorShape(name);
+    if (dims.nbDims != static_cast<int>(shape.size()) ||
+        !std::equal(shape.begin(), shape.end(), dims.d) ||
+        trt_engine_->getTensorDataType(name) != type)
+      throw std::runtime_error(std::string("Incompatible PCS tensor: ") + name);
+  };
+  using Type = nvinfer1::DataType;
+  require("pixel_values", Type::kFLOAT, {1, 3, SAM3_INPUT_HEIGHT, SAM3_INPUT_WIDTH});
+  require("input_ids", Type::kINT64, {1, SAM3Prompt::length});
+  require("attention_mask", Type::kINT64, {1, SAM3Prompt::length});
+  require("pred_logits", Type::kFLOAT, {1, SAM3_NUM_MASKS});
+  require("presence_logits", Type::kFLOAT, {1, 1});
+  require("pred_masks", Type::kFLOAT,
+          {1, SAM3_NUM_MASKS, SAM3_OUTMASK_HEIGHT, SAM3_OUTMASK_WIDTH});
+  if (trt_output_buffers_map_.count("semantic_seg"))
+    require("semantic_seg", Type::kFLOAT,
+            {1, 1, SAM3_OUTMASK_HEIGHT, SAM3_OUTMASK_WIDTH});
+}
 
 SAM3PCS::~SAM3PCS() = default;
 
 void SAM3PCS::set_prompt(const SAM3Prompt &prompt) {
-  if (prompt_ == prompt.prompt)
+  if (cached_prompt_ && cached_prompt_->input_ids == prompt.input_ids &&
+      cached_prompt_->attention_mask == prompt.attention_mask)
     return;
-  prompt_ = prompt.prompt;
-  size_t bytes = SAM3_PROMPT_EMBEDDING_DIM * sizeof(int64_t);
+  cached_prompt_.reset();  // Invalidate both inputs until both copies succeed.
+  constexpr size_t bytes = SAM3Prompt::length * sizeof(int64_t);
   if (is_zerocopy_) {
     std::memcpy(trt_host_buffers_map_["input_ids"], prompt.input_ids.data(),
                 bytes);
@@ -32,6 +56,7 @@ void SAM3PCS::set_prompt(const SAM3Prompt &prompt) {
                                cudaMemcpyHostToDevice, sam3_stream_),
                "async memcpy attention_mask to device");
   }
+  cached_prompt_ = prompt;
 }
 
 cv::Mat SAM3PCS::instance_segmentation(const cv::Mat &input_image,
@@ -41,11 +66,12 @@ cv::Mat SAM3PCS::instance_segmentation(const cv::Mat &input_image,
   }
 
   // Prepare input
-  preprocess_input_image_(input_image);
   set_prompt(prompt);
+  preprocess_input_image_(input_image);
 
   // Run inference
-  trt_ctx_->enqueueV3(sam3_stream_);
+  if (!trt_ctx_->enqueueV3(sam3_stream_))
+    throw std::runtime_error("PCS TensorRT execution failed");
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync after enqueue");
 
   // Postprocess output: uint8 label map (ids 1..SAM3_NUM_MASKS)
@@ -80,16 +106,19 @@ cv::Mat SAM3PCS::instance_segmentation(const cv::Mat &input_image,
 
 cv::Mat SAM3PCS::semantic_segmentation(const cv::Mat &input_image,
                                        const SAM3Prompt &prompt) {
+  if (!trt_output_buffers_map_.count("semantic_seg"))
+    throw std::runtime_error("This PCS plan has no semantic_seg output");
   if (input_image.empty()) {
     throw std::runtime_error("semantic_segmentation: received empty image.");
   }
 
   // Prepare input
-  preprocess_input_image_(input_image);
   set_prompt(prompt);
+  preprocess_input_image_(input_image);
 
   // Run inference
-  trt_ctx_->enqueueV3(sam3_stream_);
+  if (!trt_ctx_->enqueueV3(sam3_stream_))
+    throw std::runtime_error("PCS TensorRT execution failed");
   cuda_check(cudaStreamSynchronize(sam3_stream_), "sync after enqueue");
 
   // Postprocess output: uint8 semantic map (0 or 255)
