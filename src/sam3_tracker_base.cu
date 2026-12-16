@@ -2,7 +2,11 @@
 
 SAM3TrackerBase::SAM3TrackerBase(const std::string &engine_path,
                                  float mask_threshold)
-    : SAM3(engine_path), mask_threshold_(mask_threshold) {}
+    : SAM3TrackerBase(engine_path, mask_threshold, Plan::Generic) {}
+
+SAM3TrackerBase::SAM3TrackerBase(const std::string &engine_path,
+                                 float mask_threshold, Plan plan)
+    : SAM3(engine_path, plan), mask_threshold_(mask_threshold) {}
 
 SAM3TrackerBase::~SAM3TrackerBase() = default;
 

@@ -51,3 +51,13 @@ __global__ void postprocess_interactive_segmentation(
 // One independent binary mask and its inclusive foreground bounds.
 __global__ void postprocess_crop(uint8_t *mask, int *bounds, const float *logits,
                                  int width, int height, float threshold);
+
+// Pass the accepted query IDs as a kernel argument, without a device allocation.
+struct SAM3Queries {
+  int count;
+  int ids[SAM3_NUM_MASKS];
+};
+
+__global__ void postprocess_union(uint8_t *mask, const float *logits,
+                                  SAM3Queries queries, int width, int height,
+                                  float threshold);

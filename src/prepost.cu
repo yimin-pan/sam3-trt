@@ -168,6 +168,31 @@ __global__ void postprocess_interactive_segmentation(
   label_map[pixel_idx] = label;
 }
 
+// Both scored APIs resize probabilities, then binarize with a strict threshold.
+__device__ bool foreground(const float *logits, int x, int y, int width,
+                           int height, float threshold) {
+  return bilinear_interpolate_logit(logits, SAM3_OUTMASK_WIDTH, SAM3_OUTMASK_HEIGHT,
+                                    x, y, width, height, true) > threshold;
+}
+
+__global__ void postprocess_union(uint8_t *mask, const float *logits,
+                                  SAM3Queries queries, int width, int height,
+                                  float threshold) {
+  const int x = blockIdx.x * blockDim.x + threadIdx.x;
+  const int y = blockIdx.y * blockDim.y + threadIdx.y;
+  if (x >= width || y >= height)
+    return;
+  for (int i = 0; i < queries.count; ++i) {
+    const auto *query =
+        logits + queries.ids[i] * SAM3_OUTMASK_WIDTH * SAM3_OUTMASK_HEIGHT;
+    if (foreground(query, x, y, width, height, threshold)) {
+      mask[y * width + x] = 255;
+      return;
+    }
+  }
+  mask[y * width + x] = 0;
+}
+
 // One warp per row tile. Only the first lane updates the bounding rectangle.
 __global__ void postprocess_crop(uint8_t *mask, int *bounds, const float *logits,
                                  int width, int height, float threshold) {
@@ -178,9 +203,7 @@ __global__ void postprocess_crop(uint8_t *mask, int *bounds, const float *logits
     return;
   bool on = false;
   if (x < width) {
-    // Match Detector.instances(): resize probabilities, then binarize.
-    on = bilinear_interpolate_logit(logits, SAM3_OUTMASK_WIDTH, SAM3_OUTMASK_HEIGHT,
-                                     x, y, width, height, true) > threshold;
+    on = foreground(logits, x, y, width, height, threshold);
     mask[y * width + x] = on ? 255 : 0;
   }
   const unsigned bits = __ballot_sync(0xffffffff, on);

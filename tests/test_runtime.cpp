@@ -1,7 +1,26 @@
 #include "sam3_pcs.cuh"
-#include "sam3_tracker_points.cuh"
+#include "sam3_tracker.cuh"
 #include <cstdlib>
 #include <gtest/gtest.h>
+
+TEST(Sam3Prompts, RejectsInvalidClickLabels) {
+  const cv::Size size(100, 100);
+  const cv::Point2f point(12, 34);
+  EXPECT_THROW(SAM3TrackerPointsInput(point, size, -1), std::invalid_argument);
+  const std::vector<std::vector<cv::Point2f>> points{{point}, {point, point}};
+  EXPECT_THROW(SAM3TrackerPointsInput(points, {{0}, {1, 2}}, size),
+               std::invalid_argument);
+  const SAM3TrackerPointsInput valid(points, {{1}, {1, 0}}, size);
+  EXPECT_EQ(valid.labels(), (std::vector<int64_t>{1, 1, 1, 0}));
+}
+
+TEST(Sam3Runtime, ValidatesPointAndBoxContractsAtConstruction) {
+  const char *points = std::getenv("SAM3_POINTS_PLAN");
+  if (!points)
+    GTEST_SKIP() << "Set SAM3_POINTS_PLAN for the GPU test";
+  EXPECT_FALSE(SAM3TrackerPoints(points).is_refinement());
+  EXPECT_THROW((void)SAM3TrackerBox(points), std::runtime_error);
+}
 
 TEST(Sam3Runtime, ScoresOverlapAndRefinement) {
   const char *plan = std::getenv("SAM3_PLAN");
@@ -19,6 +38,7 @@ TEST(Sam3Runtime, ScoresOverlapAndRefinement) {
   cv::cvtColor(image, image, cv::COLOR_BGR2RGB);
   SAM3PCS model(plan, .5f);
   SAM3TrackerPoints tracker(refine, .5f);
+  ASSERT_TRUE(tracker.is_refinement());
   const auto items = model.instances(image, prompt);
   ASSERT_FALSE(items.empty());
   cv::Mat merged = cv::Mat::zeros(image.size(), CV_8UC1);

@@ -1,17 +1,14 @@
 #include "sam3_pcs.cuh"
 
-#include <algorithm>
+#include <array>
 #include <cmath>
-#include <cstring>
-#include <initializer_list>
-#include <iostream>
 #include <stdexcept>
 #include <string>
 
 class SAM3PCS::ImageEncoder : public SAM3 {
 public:
   ImageEncoder(const std::string &path, const SAM3 *decoder)
-      : SAM3(path, decoder) {}
+      : SAM3(path, Plan::Encoder, decoder) {}
 
   void run(const cv::Mat &rgb) {
     preprocess_input_image_(rgb);
@@ -23,37 +20,10 @@ public:
 
 SAM3PCS::SAM3PCS(const std::string &engine_path, float score_threshold,
                  float mask_threshold, const std::string &encoder_path)
-    : SAM3(engine_path), mask_threshold_(mask_threshold),
-      score_threshold_(score_threshold) {
-  // The CUDA kernels and token copies use fixed sizes and element types.
-  auto require = [this](const char *name, nvinfer1::DataType type,
-                        std::initializer_list<int> shape) {
-    const auto dims = trt_engine_->getTensorShape(name);
-    if (dims.nbDims != static_cast<int>(shape.size()) ||
-        !std::equal(shape.begin(), shape.end(), dims.d) ||
-        trt_engine_->getTensorDataType(name) != type)
-      throw std::runtime_error(std::string("Incompatible PCS tensor: ") + name);
-  };
-  using Type = nvinfer1::DataType;
-  if (encoder_path.empty()) {
-    require("pixel_values", Type::kFLOAT,
-            {1, 3, SAM3_INPUT_HEIGHT, SAM3_INPUT_WIDTH});
-  } else {
-    require("feature0", Type::kFLOAT, {1, 256, 288, 288});
-    require("feature1", Type::kFLOAT, {1, 256, 144, 144});
-    require("feature2", Type::kFLOAT, {1, 256, 72, 72});
-    require("position", Type::kFLOAT, {1, 256, 72, 72});
+    : SAM3(engine_path, encoder_path.empty() ? Plan::PCS : Plan::Decoder),
+      mask_threshold_(mask_threshold), score_threshold_(score_threshold) {
+  if (!encoder_path.empty())
     encoder_ = std::make_unique<ImageEncoder>(encoder_path, this);
-  }
-  require("input_ids", Type::kINT64, {1, SAM3Prompt::length});
-  require("attention_mask", Type::kINT64, {1, SAM3Prompt::length});
-  require("pred_logits", Type::kFLOAT, {1, SAM3_NUM_MASKS});
-  require("presence_logits", Type::kFLOAT, {1, 1});
-  require("pred_masks", Type::kFLOAT,
-          {1, SAM3_NUM_MASKS, SAM3_OUTMASK_HEIGHT, SAM3_OUTMASK_WIDTH});
-  if (trt_output_buffers_map_.count("semantic_seg"))
-    require("semantic_seg", Type::kFLOAT,
-            {1, 1, SAM3_OUTMASK_HEIGHT, SAM3_OUTMASK_WIDTH});
 }
 
 SAM3PCS::~SAM3PCS() = default;
@@ -64,21 +34,8 @@ void SAM3PCS::set_prompt(const SAM3Prompt &prompt) {
     return;
   cached_prompt_.reset(); // Invalidate both inputs until both copies succeed.
   constexpr size_t bytes = SAM3Prompt::length * sizeof(int64_t);
-  if (is_zerocopy_) {
-    std::memcpy(trt_host_buffers_map_["input_ids"], prompt.input_ids.data(),
-                bytes);
-    std::memcpy(trt_host_buffers_map_["attention_mask"],
-                prompt.attention_mask.data(), bytes);
-  } else {
-    cuda_check(cudaMemcpyAsync(trt_input_buffers_map_["input_ids"],
-                               prompt.input_ids.data(), bytes,
-                               cudaMemcpyHostToDevice, sam3_stream_),
-               "async memcpy input_ids to device");
-    cuda_check(cudaMemcpyAsync(trt_input_buffers_map_["attention_mask"],
-                               prompt.attention_mask.data(), bytes,
-                               cudaMemcpyHostToDevice, sam3_stream_),
-               "async memcpy attention_mask to device");
-  }
+  upload_input_("input_ids", prompt.input_ids.data(), bytes);
+  upload_input_("attention_mask", prompt.attention_mask.data(), bytes);
   cached_prompt_ = prompt;
 }
 
@@ -95,7 +52,7 @@ void SAM3PCS::predict(const SAM3Prompt &prompt) {
     throw std::runtime_error("PCS TensorRT execution failed");
 }
 
-std::vector<SAM3Instance> SAM3PCS::extract(cv::Size size, float threshold) {
+std::vector<std::pair<int, float>> SAM3PCS::detections(float threshold) {
   std::array<float, SAM3_NUM_MASKS> logits;
   float presence;
   auto download = [this](void *dst, const char *name, size_t bytes) {
@@ -107,22 +64,29 @@ std::vector<SAM3Instance> SAM3PCS::extract(cv::Size size, float threshold) {
   download(&presence, "presence_logits", sizeof(presence));
   cuda_check(cudaStreamSynchronize(sam3_stream_), "read PCS scores");
 
+  std::vector<std::pair<int, float>> accepted;
+  auto sigmoid = [](float x) { return 1.f / (1.f + std::exp(-x)); };
+  const float presence_score = sigmoid(presence);
+  for (int i = 0; i < SAM3_NUM_MASKS; ++i) {
+    const float score = sigmoid(logits[i]) * presence_score;
+    if (score > threshold)
+      accepted.emplace_back(i, score);
+  }
+  return accepted;
+}
+
+std::vector<SAM3Instance> SAM3PCS::extract(cv::Size size, float threshold) {
   // Reuse one binary image across all accepted queries. Only the tight crop
   // crosses to the host, even for overlapping 4K masks.
   std::vector<SAM3Instance> result;
   std::unique_ptr<uint8_t, decltype(&cudaFree)> scratch(nullptr, cudaFree);
-  auto sigmoid = [](float x) { return 1.f / (1.f + std::exp(-x)); };
-  const float presence_score = sigmoid(presence);
   const auto *masks =
       static_cast<float *>(trt_output_buffers_map_.at("pred_masks"));
-  for (size_t i = 0; i < logits.size(); ++i) {
-    float score = sigmoid(logits[i]) * presence_score;
-    if (score <= threshold)
-      continue;
+  for (const auto &[i, score] : detections(threshold)) {
     int bounds[] = {size.width, size.height, -1, -1};
     if (!scratch) {
       uint8_t *ptr;
-      cuda_check(cudaMalloc(&ptr, sizeof(bounds) + size.area()),
+      cuda_check(cudaMalloc(&ptr, sizeof(bounds) + static_cast<size_t>(size.width) * size.height),
                  "allocate crop buffer");
       scratch.reset(ptr);
     }
@@ -185,12 +149,26 @@ SAM3PCS::instances_many(const cv::Mat &input,
 std::pair<cv::Mat, int> SAM3PCS::segment(const cv::Mat &input,
                                          const SAM3Prompt &prompt,
                                          std::optional<float> threshold) {
-  auto items = instances(input, prompt, threshold);
-  cv::Mat foreground = cv::Mat::zeros(input.size(), CV_8UC1);
-  for (const auto &item : items)
-    if (!item.mask.empty())
-      cv::bitwise_or(foreground(item.bbox), item.mask, foreground(item.bbox));
-  return {foreground, static_cast<int>(items.size())};
+  prepare_image(input);
+  predict(prompt);
+  SAM3Queries queries{};
+  for (const auto &item : detections(threshold.value_or(score_threshold_)))
+    queries.ids[queries.count++] = item.first;
+  if (!queries.count)
+    return {cv::Mat::zeros(input.size(), CV_8UC1), 0};
+
+  cv::Mat mask(input.size(), CV_8UC1);
+  uint8_t *pixels;
+  cuda_check(cudaMalloc(&pixels, mask.total()), "allocate union mask");
+  std::unique_ptr<uint8_t, decltype(&cudaFree)> buffer(pixels, cudaFree);
+  const dim3 block(32, 8), grid((input.cols + 31) / 32, (input.rows + 7) / 8);
+  postprocess_union<<<grid, block, 0, sam3_stream_>>>(
+      pixels, static_cast<float *>(trt_output_buffers_map_.at("pred_masks")),
+      queries, input.cols, input.rows, mask_threshold_);
+  cuda_check(cudaMemcpyAsync(mask.data, pixels, mask.total(), cudaMemcpyDeviceToHost,
+                             sam3_stream_), "read union mask");
+  cuda_check(cudaStreamSynchronize(sam3_stream_), "sync union mask");
+  return {mask, queries.count};
 }
 
 cv::Mat SAM3PCS::instance_segmentation(const cv::Mat &input_image,

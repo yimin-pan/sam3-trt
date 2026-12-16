@@ -47,6 +47,7 @@ private:
 class SAM3_API SAM3TrackerPoints : public SAM3TrackerBase {
 public:
   SAM3TrackerPoints(const std::string &engine_path, float mask_threshold = 0.3f);
+  [[nodiscard]] bool is_refinement() const;
   // A refinement plan accepts one object, optional binary prior, and 128 clicks.
   // Regular point plans still return a label map for up to 32 objects.
   cv::Mat interactive_segmentation(const cv::Mat &input_image,

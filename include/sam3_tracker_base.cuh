@@ -8,6 +8,7 @@ public:
   virtual ~SAM3TrackerBase();
 
 protected:
+  SAM3TrackerBase(const std::string &engine_path, float mask_threshold, Plan plan);
   cv::Mat inference(const cv::Mat &input_image, size_t n_objects);
 
   const float mask_threshold_;

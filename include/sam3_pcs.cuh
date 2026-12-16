@@ -36,6 +36,7 @@ private:
   void prepare_image(const cv::Mat &input);
   void set_prompt(const SAM3Prompt &prompt);
   void predict(const SAM3Prompt &prompt);
+  std::vector<std::pair<int, float>> detections(float threshold);
   std::vector<SAM3Instance> extract(cv::Size size, float threshold);
   const float mask_threshold_, score_threshold_;
   std::optional<SAM3Prompt> cached_prompt_;

@@ -121,6 +121,7 @@ PYBIND11_MODULE(_sam3_trt, m) {
   py::class_<SAM3TrackerPoints>(m, "Points")
       .def(py::init<const std::string &, float>(),
            py::call_guard<py::gil_scoped_release>())
+      .def_property_readonly("is_refinement", &SAM3TrackerPoints::is_refinement)
       .def("segment", &points);
   py::class_<SAM3TrackerBox>(m, "Boxes")
       .def(py::init<const std::string &, float>(),

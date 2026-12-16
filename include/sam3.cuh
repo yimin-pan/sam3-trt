@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -63,12 +64,16 @@ public:
   virtual ~SAM3();
 
 protected:
-  SAM3(const std::string &engine_path, const SAM3 *consumer);
+  enum class Plan { Generic, PCS, Encoder, Decoder, Boxes, Points };
+  SAM3(const std::string &engine_path, Plan plan, const SAM3 *consumer = nullptr);
+  void validate_plan_(Plan plan) const;
   void allocate_io_buffers_(const SAM3 *consumer);
+  void release_buffers_() noexcept;
+  void upload_input_(const char *name, const void *src, size_t bytes);
   void load_engine_();
   void ensure_image_buffers_(int height, int width, int channels);
   void pin_image_buffers_(int height, int width, int channels);
-  void unpin_image_buffers_();
+  void unpin_image_buffers_() noexcept;
   void preprocess_input_image_(const cv::Mat &input_image);
 
   virtual size_t tensor_nbytes_(const std::string &name, const nvinfer1::Dims &dims,
