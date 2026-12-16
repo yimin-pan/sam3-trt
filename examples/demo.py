@@ -43,7 +43,7 @@ class Models:
         if kind != self.kind:
             path = self.paths[kind]
             if not path.is_file():
-                raise FileNotFoundError(f"Missing plan. Run sam3-export {kind} and sam3-build {kind}")
+                raise FileNotFoundError(f"Missing plan. Run sam3-build {kind}")
             self.model = self.kind = None
             if kind == "pcs":
                 self.model = Detector(path, self.tokenizer, threshold=0.3)

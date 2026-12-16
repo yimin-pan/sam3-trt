@@ -1,12 +1,71 @@
 cmake_minimum_required(VERSION 3.19)
 
-# Allow newer MSVC versions not yet officially supported by nvcc
-# Must be set before project() so the CUDA compiler check sees it
+# Allow newer MSVC versions not yet officially supported by nvcc.
 set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -allow-unsupported-compiler")
 
-# Jetson Orin: 87, most RTX 50 series: 120. Allow a target-specific build.
-set(CMAKE_CUDA_ARCHITECTURES "87;120" CACHE STRING "CUDA architectures")
-project(segment_anything_3 LANGUAGES C CXX CUDA)
+project(segment_anything_3 LANGUAGES C CXX)
+find_package(CUDAToolkit REQUIRED)
+
+# Choose targets once, before enabling CUDA. Explicit flags and toolchain
+# settings take precedence over CUDAARCHS (also supported here on CMake 3.19).
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES AND NOT "$ENV{CUDAARCHS}" STREQUAL "")
+  set(CMAKE_CUDA_ARCHITECTURES "$ENV{CUDAARCHS}" CACHE STRING "CUDA architectures")
+endif()
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+  set(_archs "")
+  set(_visible "")
+  # The runtime sees all visible GPUs, including Jetson without nvidia-smi.
+  if(NOT CMAKE_CROSSCOMPILING)
+    set(_probe "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/sam3_devices.cpp")
+    file(WRITE "${_probe}" [=[
+#include <cuda_runtime_api.h>
+#include <cstdio>
+int main() {
+  int count = 0;
+  if (cudaGetDeviceCount(&count) != cudaSuccess) return 1;
+  for (int i = 0; i < count; ++i) {
+    cudaDeviceProp gpu;
+    if (cudaGetDeviceProperties(&gpu, i) == cudaSuccess)
+      std::printf("sm_%d%d\n", gpu.major, gpu.minor);
+  }
+}
+]=])
+    try_run(SAM3_PROBE_EXIT SAM3_PROBE_BUILT "${CMAKE_CURRENT_BINARY_DIR}" "${_probe}"
+      LINK_LIBRARIES CUDA::cudart RUN_OUTPUT_VARIABLE _devices)
+    if(SAM3_PROBE_BUILT AND SAM3_PROBE_EXIT STREQUAL "0")
+      string(REGEX MATCHALL "sm_[0-9]+" _visible "${_devices}")
+      list(REMOVE_DUPLICATES _visible)
+    endif()
+  endif()
+
+  execute_process(COMMAND "${CUDAToolkit_NVCC_EXECUTABLE}" --list-gpu-code
+    OUTPUT_VARIABLE _codes ERROR_QUIET)
+  string(REGEX MATCHALL "sm_[0-9]+" _supported "${_codes}")
+  foreach(_code IN LISTS _visible)
+    if(NOT _supported OR _code IN_LIST _supported)
+      string(REPLACE "sm_" "" _arch "${_code}")
+      list(APPEND _archs "${_arch}")
+    else()
+      message(WARNING "Skipping ${_code}, which this CUDA toolkit cannot compile")
+    endif()
+  endforeach()
+  if(NOT _archs)
+    if(_visible)
+      message(FATAL_ERROR "CUDA ${CUDAToolkit_VERSION} cannot compile for any visible GPU (${_visible}). "
+                          "Update the CUDA toolkit or set CUDAARCHS to a supported target.")
+    # Headless builds prefer RTX 5090, or Orin on older JetPack toolkits.
+    elseif("sm_120" IN_LIST _supported)
+      set(_archs 120)
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$" AND "sm_87" IN_LIST _supported)
+      set(_archs 87)
+    endif()
+  endif()
+  if(_archs)
+    set(CMAKE_CUDA_ARCHITECTURES "${_archs}" CACHE STRING "CUDA architectures")
+  endif()
+endif()
+enable_language(CUDA)
+message(STATUS "SAM 3 CUDA architectures: ${CMAKE_CUDA_ARCHITECTURES}")
 
 # Standards
 cmake_policy(SET CMP0104 NEW)
@@ -23,29 +82,32 @@ set(SAM3_DEFAULT_TOKENIZER_PATH "${CMAKE_CURRENT_SOURCE_DIR}/exports/sam3_pcs/on
 set(DEFAULT_IMAGE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/example.png")
 
 # Dependencies
-# Windows: prebuilt opencv/ at project root
+# Windows SDKs can live outside a temporary pip checkout.
 if(WIN32)
-  set(OPENCV_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/opencv")
-  set(OpenCV_DIR "${OPENCV_PREFIX}/build")
+  set(OpenCV_DIR "$ENV{OpenCV_DIR}" CACHE PATH "Directory containing OpenCVConfig.cmake")
+  if(NOT OpenCV_DIR)
+    set(OpenCV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/opencv/build")
+  endif()
   if(NOT EXISTS "${OpenCV_DIR}/OpenCVConfig.cmake")
-    message(FATAL_ERROR "Prebuilt OpenCV not found at ${OpenCV_DIR}. Extract OpenCV to opencv/ at project root.")
+    message(FATAL_ERROR "Set OpenCV_DIR to the directory containing OpenCVConfig.cmake or extract OpenCV to opencv/ at the project root.")
   endif()
   message(STATUS "Using prebuilt OpenCV from ${OpenCV_DIR}")
 endif()
 find_package(OpenCV REQUIRED)
-find_package(CUDAToolkit REQUIRED)
 
 # Find TensorRT
-# Windows: use TensorRT-* folder at project root; discover libs from lib/*.lib (version-agnostic)
+# Windows: discover versioned import libraries under the TensorRT SDK.
 set(TENSORRT_HINT_INCLUDE "")
 set(TENSORRT_HINT_LIB "")
 if(WIN32)
-  file(GLOB TENSORRT_CANDIDATES "${CMAKE_CURRENT_SOURCE_DIR}/TensorRT*")
-  list(LENGTH TENSORRT_CANDIDATES _tensorrt_n)
-  if(_tensorrt_n EQUAL 0)
-    message(FATAL_ERROR "No TensorRT-* folder found in project root. Extract TensorRT to a folder named TensorRT-<version>.")
+  set(TENSORRT_ROOT "$ENV{TENSORRT_ROOT}" CACHE PATH "TensorRT SDK root")
+  if(NOT TENSORRT_ROOT)
+    file(GLOB TENSORRT_CANDIDATES "${CMAKE_CURRENT_SOURCE_DIR}/TensorRT*")
+    if(NOT TENSORRT_CANDIDATES)
+      message(FATAL_ERROR "Set TENSORRT_ROOT to the TensorRT SDK or extract it to TensorRT-<version>/ at the project root.")
+    endif()
+    list(GET TENSORRT_CANDIDATES 0 TENSORRT_ROOT)
   endif()
-  list(GET TENSORRT_CANDIDATES 0 TENSORRT_ROOT)
   get_filename_component(TENSORRT_ROOT "${TENSORRT_ROOT}" ABSOLUTE)
   set(TENSORRT_INCLUDE_DIR "${TENSORRT_ROOT}/include")
   if(NOT EXISTS "${TENSORRT_INCLUDE_DIR}/NvInfer.h")
@@ -159,7 +221,7 @@ endif()
 if(WIN32)
   file(GLOB _dlls "${TENSORRT_ROOT}/lib/*.dll" "${TENSORRT_ROOT}/bin/*.dll")
   foreach(_vc vc16 vc17)
-    file(GLOB _opencv_dlls "${OPENCV_PREFIX}/build/x64/${_vc}/bin/opencv_world*.dll")
+    file(GLOB _opencv_dlls "${OpenCV_DIR}/x64/${_vc}/bin/opencv_world*.dll")
     if(_opencv_dlls)
       list(APPEND _dlls ${_opencv_dlls})
       break()

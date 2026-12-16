@@ -4,19 +4,51 @@ Start with the [installation and demo](../README.md#run-the-demos). The examples
 
 **Upgrading tracker plans** — Re-export and rebuild `box`, `points` and `refine` plans made before the tracker weight fix. The corrected exports use the tracker's own feature pyramid. Existing PCS plans are unaffected.
 
-## Generate a plan from Python
+## Building plans
 
-The `sam3-export` and `sam3-build` commands call these Python functions. You can also call them directly from a setup script.
+`sam3-build pcs` exports the checkpoint if needed, then builds a plan for the GPU running the command. It saves the original ONNX model, weights and tokenizer under `exports/sam3_pcs/onnx/` and the plan at `exports/sam3_pcs/trt/model.plan`. Run `sam3-export pcs` explicitly to refresh an existing export. To build from a custom file, use `sam3-build path/to/model.onnx path/to/model.plan`.
+
+You can also build a plan directly from Python.
 
 ```python
-from sam3_trt.export import export_onnx
-from sam3_trt.build import build_engine
+from sam3_trt.build import build_model
 
-onnx_path = export_onnx("pcs")
-plan_path = build_engine(onnx_path, "exports/sam3_pcs/trt/model.plan")
+plan_path = build_model("pcs")
 ```
 
-Export writes the FP32 model, external weights and text tokenizer together. Build on the target GPU. The default is FP16. Pass `precision="fp32"` to `build_engine` for FP32. Inference loads the finished plan through pybind11.
+Plans default to FP16. Use `--precision fp32` or `precision="fp32"` for FP32. Choosing a CUDA architecture at installation controls the compiled kernels. It does not change the GPU TensorRT targets when building a plan.
+
+### Tools only
+
+Use a separate Python environment to skip compiling the C++ extension. ONNX export can run on a CPU. Plan generation needs the target NVIDIA GPU and a compatible driver. On supported systems, [NVIDIA’s full TensorRT wheels](https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/install-pip.html) provide the builder and runtime libraries without a separate CUDA Toolkit installation.
+
+This example uses CUDA 13. For CUDA 12, use `tensorrt-cu12`. If TensorRT is already installed, skip the first line. On Jetson, match the TensorRT version to your JetPack installation.
+
+```bash
+python -m pip install tensorrt-cu13
+python -m pip install -Cwheel.cmake=false ".[export]"
+sam3-build pcs
+```
+
+The TensorRT wheels omit the C++ headers required to build the inference extension.
+
+### Export on a workstation and build on Jetson
+
+1. On the workstation, run `python -m pip install -Cwheel.cmake=false ".[export]"` and `sam3-export pcs`. This step needs no TensorRT.
+2. Copy the entire `exports/sam3_pcs/onnx/` directory to the same relative path on Jetson.
+3. On Jetson, check that Python can import TensorRT. Run `python -m pip install ".[fp16]"` from the checkout, then `sam3-build pcs`. This builds the Python extension and reuses the ONNX export without PyTorch. For plan generation alone, add `-Cwheel.cmake=false` to the pip command.
+
+### Installing from Git
+
+To include export dependencies in a Git install, use the package name with the URL. Add `-Cwheel.cmake=false` after `install` for tools only.
+
+```bash
+python -m pip install "sam3-tensorrt[export] @ git+https://github.com/yimin-pan/sam3-trt.git@feat/unified-tensorrt-runtime"
+```
+
+On Windows, set `OpenCV_DIR` to the folder containing `OpenCVConfig.cmake` and `TENSORRT_ROOT` to the TensorRT SDK folder before installing the extension. Make the SDK DLL directories available to Python when importing the package.
+
+Pip compiles the extension when it builds a wheel from source. Installing a prebuilt or cached wheel skips GPU detection. To rebuild for another GPU or replace a tools-only installation of the same version, use `--force-reinstall --no-cache-dir --no-deps` with the Git URL if the dependencies are already installed. Remove the old standalone `sam3-trt-native` package before upgrading a two-package installation.
 
 ## Masks and scores
 
@@ -44,7 +76,6 @@ For repeated prompts, export the encoder and decoder from the same checkpoint an
 
 ```bash
 for mode in encoder decoder; do
-    sam3-export "$mode"
     sam3-build "$mode"
 done
 ```
@@ -67,7 +98,6 @@ Each result is a list of scored crops. The split model encodes the frame once pe
 Use the same mode name for export, plan building and `Tracker`. The runtime validates the plan when you load it.
 
 ```bash
-sam3-export refine
 sam3-build refine
 ```
 

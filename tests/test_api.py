@@ -19,9 +19,9 @@ def bindings(monkeypatch):
 
 def test_missing_bindings_explain_installation(monkeypatch):
     monkeypatch.setitem(sys.modules, "_sam3_trt", None)
-    with pytest.raises(ImportError, match="pip install.*bindings"):
+    with pytest.raises(ImportError, match=r"C\+\+ runtime.*pip install"):
         Detector("pcs.plan", "tokenizer.json")
-    with pytest.raises(ImportError, match="pip install.*bindings"):
+    with pytest.raises(ImportError, match=r"C\+\+ runtime.*pip install"):
         Tracker("box.plan", "box")
 
 

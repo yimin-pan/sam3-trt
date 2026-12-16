@@ -5,15 +5,15 @@
 Run from the repository root. The export tests use PyTorch and ONNX. The inference tests use the C++ runtime through pybind11.
 
 ```bash
-python -m pip install ".[export]" pytest
+python -m pip install -Cwheel.cmake=false ".[export]" pytest opencv-python
 python -m pytest -q tests
 ```
 
-CPU tests cover prompt encoding, export contracts, FP16 mask selection, input validation and demo controls. To check the exported tokenizer against the original processor, cache the checkpoint first and set `SAM3_TOKENIZER`.
+This tools-only command is for a separate CPU test environment. Omit `-Cwheel.cmake=false` to include the C++ extension. CPU tests cover prompt encoding, export contracts, ONNX reuse, FP16 mask selection, input validation and demo controls. To compare the tokenizer with the original, cache the checkpoint first and set `SAM3_TOKENIZER`.
 
 ## GPU inference
 
-Install the [Python bindings](../README.md#python) and build the plans you want to test. The tests find plans in their default export directories. You can also specify `SAM3_PLAN`, `SAM3_BOX_PLAN`, `SAM3_POINTS_PLAN`, `SAM3_REFINE_PLAN`, `SAM3_ENCODER_PLAN` and `SAM3_DECODER_PLAN` individually.
+Install the [Python bindings](../README.md#install) and build the plans you want to test. The tests find plans in their default export directories. You can also specify `SAM3_PLAN`, `SAM3_BOX_PLAN`, `SAM3_POINTS_PLAN`, `SAM3_REFINE_PLAN`, `SAM3_ENCODER_PLAN` and `SAM3_DECODER_PLAN` individually.
 
 ```bash
 export SAM3_PLAN="$PWD/exports/sam3_pcs/trt/model.plan"
@@ -27,10 +27,10 @@ The tests compare split and single-plan masks, verify that the GPU union matches
 
 ## C++
 
-Install GoogleTest and select the GPU architecture used in the [demo build](../README.md#run-the-demos). The GPU tests use the environment variables above.
+Install GoogleTest. The GPU tests use the environment variables above.
 
 ```bash
-cmake -S . -B build -DCMAKE_CUDA_ARCHITECTURES=$arch -DSAM3_WITH_TOKENIZER=OFF -DSAM3_BUILD_TESTS=ON
+cmake -S . -B build -DSAM3_WITH_TOKENIZER=OFF -DSAM3_BUILD_TESTS=ON
 cmake --build build --target test_runtime test_demo
 ctest --test-dir build --output-on-failure
 ./build/test_demo

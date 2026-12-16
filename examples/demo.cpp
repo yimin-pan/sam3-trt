@@ -97,7 +97,7 @@ private:
       return *current;
     if (!std::filesystem::is_regular_file(path)) {
       std::cerr << "Cannot find " << path << '\n';
-      throw std::runtime_error("Missing plan. Run sam3-export " + name + " and sam3-build " + name);
+      throw std::runtime_error("Missing plan. Run sam3-build " + name);
     }
     return engine_.emplace<Model>(path);
   }

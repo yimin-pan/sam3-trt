@@ -16,8 +16,8 @@ def _bindings():
         if error.name != "_sam3_trt":
             raise
         raise ImportError(
-            "Install the C++ runtime and Python bindings from the SAM 3 TRT checkout with "
-            "'python -m pip install . ./bindings'"
+            "The C++ runtime is missing. Install the full package from the SAM 3 TRT "
+            "checkout with 'python -m pip install .'."
         ) from error
     return _sam3_trt
 

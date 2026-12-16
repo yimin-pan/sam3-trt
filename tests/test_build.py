@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from sam3_trt import build
+from sam3_trt import build, export
 
 
 @pytest.mark.parametrize(
@@ -15,15 +15,96 @@ from sam3_trt import build
         ("encoder", "sam3_encoder"), ("decoder", "sam3_decoder"), ("refine", "sam3_refine"),
     ],
 )
-def test_build_from_export(source, folder, monkeypatch):
+def test_build_from_export(source, folder, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    root = Path("exports", folder)
+    (root / "onnx").mkdir(parents=True)
+    (root / "onnx/model.onnx").write_bytes(b"existing")
+    monkeypatch.setitem(sys.modules, "torch", None)
+    monkeypatch.setattr(export, "export_onnx", Mock(side_effect=AssertionError))
     compile_plan = Mock()
     monkeypatch.setattr(build, "build_engine", compile_plan)
     monkeypatch.setattr(sys, "argv", ["sam3-build", source])
     build.main()
-    root = Path("exports", folder)
     compile_plan.assert_called_once_with(
         root / "onnx/model.onnx", root / "trt/model.plan", precision="fp16", instances_only=False
     )
+
+
+def test_export_once_then_reuse(trt, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    root = Path("exports/sam3_pcs")
+    source = root / "onnx/model.onnx"
+
+    def write(mode, path):
+        assert mode == "pcs" and path != source
+        path.write_bytes(b"graph")
+        path.with_suffix(".onnx.data").write_bytes(b"weights")
+        path.with_name("tokenizer.json").write_bytes(b"tokens")
+
+    exporter = Mock(side_effect=write)
+    monkeypatch.setattr(export, "export_onnx", exporter)
+    network = trt.Builder.return_value.create_network.return_value
+    network.num_outputs = 1
+    network.get_output.return_value = SimpleNamespace(name="semantic_seg")
+    monkeypatch.setattr(
+        sys, "argv", ["sam3-build", "pcs", "custom.plan", "--precision", "fp32", "--instances-only"]
+    )
+    build.main()
+    trt.Builder.return_value.create_builder_config.return_value.clear_flag.assert_called_once_with(
+        trt.BuilderFlag.TF32
+    )
+    assert Path("custom.plan").read_bytes() == b"serialized"
+    assert source.read_bytes() == b"graph"
+    assert source.with_suffix(".onnx.data").read_bytes() == b"weights"
+    assert source.with_name("tokenizer.json").read_bytes() == b"tokens"
+    assert build.build_model("pcs") == root / "trt/model.plan"
+    exporter.assert_called_once()
+    network.unmark_output.assert_called_once_with(network.get_output.return_value)
+
+
+def test_export_failure_leaves_no_partial_cache(trt, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+
+    def fail(mode, path):
+        path.write_bytes(b"partial")
+        path.with_suffix(".onnx.data").write_bytes(b"partial")
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(export, "export_onnx", fail)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        build.build_model("box")
+    assert not list(Path("exports/sam3_tracker_box/onnx").iterdir())
+    trt.Builder.assert_not_called()
+
+
+def test_missing_tensorrt_skips_export(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(sys.modules, "tensorrt", None)
+    monkeypatch.setattr(export, "export_onnx", Mock(side_effect=AssertionError))
+    with pytest.raises(ImportError, match="TensorRT Python bindings"):
+        build.build_model("pcs")
+    assert not Path("exports").exists()
+
+
+def test_missing_export_dependencies(trt, monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(export, "export_onnx", Mock(side_effect=ModuleNotFoundError("torch")))
+    monkeypatch.setattr(sys, "argv", ["sam3-build", "pcs"])
+    with pytest.raises(SystemExit) as error:
+        build.main()
+    assert error.value.code == 2
+    assert ".[export]" in capsys.readouterr().err
+    trt.Builder.assert_not_called()
+
+
+def test_missing_explicit_path_never_exports(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(export, "export_onnx", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(sys, "argv", ["sam3-build", "pcs.onnx", "out.plan"])
+    with pytest.raises(FileNotFoundError):
+        build.main()
+    assert not Path("exports").exists()
 
 
 @pytest.mark.parametrize("options", [[], ["--precision", "fp32"]])

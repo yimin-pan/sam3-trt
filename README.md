@@ -1,41 +1,41 @@
 # SAM 3 TRT
 
-Segment images with text, boxes or clicks. Python calls the same C++ TensorRT runtime through pybind11, including CUDA preprocessing and mask generation.
+Segment images with text, boxes or clicks. Python and C++ share one TensorRT runtime through pybind11.
+
+## Install
+
+Pip fetches the source with Git and compiles the C++ extension. You need Python 3.10+ with development headers, a C++17 compiler, CMake 3.19+, the CUDA Toolkit and development libraries for TensorRT and OpenCV.
+
+```bash
+python -m pip install "git+https://github.com/yimin-pan/sam3-trt.git@feat/unified-tensorrt-runtime"
+```
+
+From a checkout, use `python -m pip install .` instead. Inference needs no PyTorch or TensorRT Python bindings.
 
 ## Build a plan
 
-Already have a compatible plan? [Run the demos](#run-the-demos). Otherwise, request access to [facebook/sam3](https://huggingface.co/facebook/sam3), set `HF_TOKEN` and run from the repository root.
+Already have a compatible plan? [Run the demos](#run-the-demos). Otherwise, request access to [facebook/sam3](https://huggingface.co/facebook/sam3), set `HF_TOKEN` and install the [TensorRT Python package](https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/install-pip.html) on the target GPU machine. Run these commands from the repository root.
 
 ```bash
 python -m pip install ".[export]"
-sam3-export pcs
 sam3-build pcs
 ```
 
-Both commands run Python. `sam3-export` uses PyTorch to write FP32 ONNX. `sam3-build` uses the TensorRT Python bindings on the target GPU to build an **FP16 plan by default**. Use `--precision fp32` to opt into FP32.
+`sam3-build` exports FP32 ONNX on the first run and reuses it on later builds. Plans default to **FP16**. For boxes or clicks, replace `pcs` with `box` or `points`. Only text prompts need `tokenizer.json`.
 
-If you export elsewhere, copy the entire `exports/sam3_pcs/onnx/` directory to the target and run `python -m pip install ".[fp16]"` there before building.
-
-Text prompts use `model.plan` and `tokenizer.json`. Both demos tokenize on the CPU at runtime. For boxes or clicks, replace `pcs` with `box` or `points` in both commands. These plans need no tokenizer.
+See [building plans](docs/runtime.md#building-plans) for a tools-only install, separate export on a workstation and the Python API.
 
 ## Run the demos
 
-Both builds need a C++17 compiler, CMake 3.19+, the CUDA Toolkit and development libraries for TensorRT and OpenCV. Set `arch` for your GPU.
-
-```bash
-arch=87  # Jetson Orin. Use 120 for RTX 5090.
-```
+Run these examples from the repository root.
 
 ### Python
 
-Use Python 3.10+ with development headers. For the demo, use Jetson's system `cv2` or run `python -m pip install opencv-python`.
+Use Jetson’s system `cv2` or install `opencv-python`.
 
 ```bash
-CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=$arch" python -m pip install . ./bindings
 python examples/demo.py "cat"
 ```
-
-The first package provides the Python API and tools. The second builds the required C++ extension. Inference takes RGB NumPy arrays and runs without PyTorch or the TensorRT Python bindings.
 
 ```python
 import cv2
@@ -54,7 +54,7 @@ For headless use, add `--output mask.png` or enter prompts with `--interactive`.
 Text mode uses Git and Rust/Cargo to build the tokenizer. For trackers alone, add `-DSAM3_WITH_TOKENIZER=OFF`.
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=$arch
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ./build/sam3_demo "cat"
 ```
@@ -69,7 +69,21 @@ cmake --build build -j
 
 `R` clears the result. `Q` quits. Prompts support up to 30 tokens. Use `--help` for custom paths.
 
-See the [runtime guide](docs/runtime.md) for scored crops, multiple prompts per image and mask refinement, or [testing](docs/testing.md) for CPU and GPU checks.
+See the [runtime guide](docs/runtime.md) for scored crops, multiple prompts per image and refinement, or [testing](docs/testing.md) for CPU and GPU checks.
+
+## CUDA architecture
+
+CMake detects visible GPUs when building from source, including through pip. With no GPU visible, it prefers `120` (RTX 5090) when the toolkit supports it. Override with `CUDAARCHS=87 python -m pip install .` or `-DCMAKE_CUDA_ARCHITECTURES=87` for CMake.
+
+| GPU | CUDA arch |
+| --- | ---: |
+| RTX 5090 / 5080 | 120 |
+| Jetson Thor T5000 / T4000 | 110 |
+| RTX 4090 / 4080 | 89 |
+| Jetson AGX Orin / Orin NX / Orin Nano | 87 |
+| RTX 3090 / 3080 | 86 |
+
+For other GPUs, look up [NVIDIA compute capability](https://developer.nvidia.com/cuda/gpus) and remove the decimal point.
 
 ## Benchmarks
 
