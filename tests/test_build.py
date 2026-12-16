@@ -9,12 +9,16 @@ from sam3_trt import build
 
 
 @pytest.mark.parametrize(
-    "source,folder", [("pcs", "sam3_pcs"), ("box", "sam3_tracker_box"), ("points", "sam3_tracker_points")]
+    "source,folder",
+    [
+        ("pcs", "sam3_pcs"), ("box", "sam3_tracker_box"), ("points", "sam3_tracker_points"),
+        ("encoder", "sam3_encoder"), ("decoder", "sam3_decoder"), ("refine", "sam3_refine"),
+    ],
 )
 def test_build_from_export(source, folder, monkeypatch):
     compile_plan = Mock()
     monkeypatch.setattr(build, "build_engine", compile_plan)
-    monkeypatch.setattr(sys, "argv", ["sam3-build", source, "--precision", "fp16"])
+    monkeypatch.setattr(sys, "argv", ["sam3-build", source])
     build.main()
     root = Path("exports", folder)
     compile_plan.assert_called_once_with(
@@ -22,12 +26,20 @@ def test_build_from_export(source, folder, monkeypatch):
     )
 
 
-def test_build_custom_paths(trt, monkeypatch, tmp_path):
+@pytest.mark.parametrize("options", [[], ["--precision", "fp32"]])
+def test_build_custom_paths(trt, monkeypatch, tmp_path, options):
     source, target = tmp_path / "custom.onnx", tmp_path / "custom.plan"
     source.touch()
-    monkeypatch.setattr(sys, "argv", ["sam3-build", str(source), str(target)])
+    monkeypatch.setattr(sys, "argv", ["sam3-build", str(source), str(target), *options])
     build.main()
     assert target.read_bytes() == b"serialized"
+    config = trt.Builder.return_value.create_builder_config.return_value
+    if options:
+        config.clear_flag.assert_called_once_with(trt.BuilderFlag.TF32)
+        config.set_flag.assert_not_called()
+    else:
+        config.set_flag.assert_called_once_with(trt.BuilderFlag.FP16)
+        config.clear_flag.assert_not_called()
 
 
 @pytest.fixture
@@ -43,7 +55,8 @@ def trt(monkeypatch):
     return module
 
 
-@pytest.mark.parametrize("precision,version", [("fp32", "11"), ("fp16", "10"), ("fp16", "11")])
+@pytest.mark.parametrize("version", ["10", "11"])
+@pytest.mark.parametrize("precision", [None, "fp16", "fp32"])
 def test_precision_and_outputs(trt, monkeypatch, tmp_path, precision, version):
     trt.__version__ = version + ".0"
     source = tmp_path / "model.onnx"
@@ -57,13 +70,26 @@ def test_precision_and_outputs(trt, monkeypatch, tmp_path, precision, version):
     network.num_outputs = 2
     outputs = [SimpleNamespace(name=name) for name in ("pred_masks", "semantic_seg")]
     network.get_output.side_effect = outputs.__getitem__
-    build.build_engine(source, output, precision=precision, instances_only=True)
+    options = {} if precision is None else {"precision": precision}
+    build.build_engine(source, output, instances_only=True, **options)
     assert output.read_bytes() == b"serialized"
     assert source.read_bytes() == b"original"
     network.unmark_output.assert_called_once_with(outputs[1])
-    assert convert.called == (precision == "fp16" and version == "11")
-    assert config.set_flag.called == (precision == "fp16" and version == "10")
+    assert convert.called == (precision != "fp32" and version == "11")
+    assert config.set_flag.called == (precision != "fp32" and version == "10")
     assert config.clear_flag.called == (precision == "fp32")
+
+
+def test_missing_conversion_tools(trt, monkeypatch, tmp_path):
+    trt.__version__ = "11.0"
+    monkeypatch.setitem(sys.modules, "onnx", None)
+    source, output = tmp_path / "model.onnx", tmp_path / "model.plan"
+    source.touch()
+    with pytest.raises(ImportError, match="onnxconverter-common.*--precision fp32"):
+        build.build_engine(source, output)
+    assert not output.exists()
+    build.build_engine(source, output, precision="fp32")
+    assert output.read_bytes() == b"serialized"
 
 
 def test_failed_parse_preserves_existing_plan(trt, tmp_path):

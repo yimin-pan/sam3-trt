@@ -1,4 +1,4 @@
-"""NumPy interface to the C++/CUDA runtime. No PyTorch imports."""
+"""NumPy interface to the shared C++/CUDA runtime through pybind11."""
 
 from threading import Lock
 from typing import NamedTuple
@@ -9,13 +9,14 @@ from .tokenizer import load_tokenizer
 
 
 def _bindings():
+    # Export and plan building work without the compiled extension.
     try:
         import _sam3_trt
     except ModuleNotFoundError as error:
         if error.name != "_sam3_trt":
             raise
         raise ImportError(
-            "Install the native runtime from the SAM 3 TRT checkout with "
+            "Install the C++ runtime and Python bindings from the SAM 3 TRT checkout with "
             "'python -m pip install . ./bindings'"
         ) from error
     return _sam3_trt
@@ -44,9 +45,10 @@ class Detector:
     def __init__(self, plan, tokenizer, *, threshold=0.5, mask_threshold=0.5, encoder=None):
         _check_threshold(threshold)
         _check_threshold(mask_threshold)
+        bindings = _bindings()
         self._lock = Lock()
         self._encode = load_tokenizer(tokenizer)
-        self._model = _bindings().PCS(
+        self._model = bindings.PCS(
             str(plan), threshold, mask_threshold, "" if encoder is None else str(encoder)
         )
 
@@ -103,7 +105,8 @@ class Tracker:
         _check_threshold(mask_threshold)
         self._lock = Lock()
         self.mode = mode
-        cls = _bindings().Boxes if mode == "box" else _bindings().Points
+        bindings = _bindings()
+        cls = bindings.Boxes if mode == "box" else bindings.Points
         self._model = cls(str(plan), mask_threshold)
         if mode != "box" and self._model.is_refinement != (mode == "refine"):
             raise ValueError(f"Expected a {mode} plan, got {plan}")

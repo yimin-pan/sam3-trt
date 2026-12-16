@@ -6,15 +6,23 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from sam3_trt import Detector, Tracker, native
+from sam3_trt import Detector, Tracker
 
 
 @pytest.fixture
 def bindings(monkeypatch):
     module = Mock()
     monkeypatch.setitem(sys.modules, "_sam3_trt", module)
-    monkeypatch.setattr(native, "load_tokenizer", lambda path: lambda text: text)
+    monkeypatch.setattr("sam3_trt.api.load_tokenizer", lambda path: lambda text: text)
     return module
+
+
+def test_missing_bindings_explain_installation(monkeypatch):
+    monkeypatch.setitem(sys.modules, "_sam3_trt", None)
+    with pytest.raises(ImportError, match="pip install.*bindings"):
+        Detector("pcs.plan", "tokenizer.json")
+    with pytest.raises(ImportError, match="pip install.*bindings"):
+        Tracker("box.plan", "box")
 
 
 def test_public_detector(bindings):
@@ -24,7 +32,8 @@ def test_public_detector(bindings):
     crop = np.array([[255, 255]], np.uint8)
     model.instances_many.return_value = [[((1, 1, 2, 1), crop, .75)]]
     rgb = np.zeros((2, 3, 3), np.uint8)
-    masks, scores = detector.instances(rgb, "cat")
+    masks, scores = detector.instances(rgb[:, ::-1], "cat")
+    assert model.instances_many.call_args.args[0].flags.c_contiguous
     np.testing.assert_array_equal(masks, [[[0, 0, 0], [0, 255, 255]]])
     np.testing.assert_array_equal(scores, [.75])
     detector.segment(rgb, "cat", threshold=.6)

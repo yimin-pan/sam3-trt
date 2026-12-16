@@ -4,6 +4,20 @@ Start with the [installation and demo](../README.md#run-the-demos). The examples
 
 **Upgrading tracker plans** — Re-export and rebuild `box`, `points` and `refine` plans made before the tracker weight fix. The corrected exports use the tracker's own feature pyramid. Existing PCS plans are unaffected.
 
+## Generate a plan from Python
+
+The `sam3-export` and `sam3-build` commands call these Python functions. You can also call them directly from a setup script.
+
+```python
+from sam3_trt.export import export_onnx
+from sam3_trt.build import build_engine
+
+onnx_path = export_onnx("pcs")
+plan_path = build_engine(onnx_path, "exports/sam3_pcs/trt/model.plan")
+```
+
+Export writes the FP32 model, external weights and text tokenizer together. Build on the target GPU. The default is FP16. Pass `precision="fp32"` to `build_engine` for FP32. Inference loads the finished plan through pybind11.
+
 ## Masks and scores
 
 | Python method | Returns |
@@ -31,7 +45,7 @@ For repeated prompts, export the encoder and decoder from the same checkpoint an
 ```bash
 for mode in encoder decoder; do
     sam3-export "$mode"
-    sam3-build "$mode" --precision fp16
+    sam3-build "$mode"
 done
 ```
 
@@ -54,7 +68,7 @@ Use the same mode name for export, plan building and `Tracker`. The runtime vali
 
 ```bash
 sam3-export refine
-sam3-build refine --precision fp16
+sam3-build refine
 ```
 
 ```python

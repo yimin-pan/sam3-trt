@@ -100,7 +100,7 @@ if(TENSORRT_NVINFER_PLUGIN_LIB)
   target_link_libraries(sam3_trt PUBLIC ${TENSORRT_NVINFER_PLUGIN_LIB})
 endif()
 
-option(SAM3_BUILD_PYTHON "Build the optional pybind11 runtime" OFF)
+option(SAM3_BUILD_PYTHON "Build Python bindings for the C++ runtime" OFF)
 if(SAM3_BUILD_PYTHON)
   find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
   find_package(pybind11 CONFIG REQUIRED)

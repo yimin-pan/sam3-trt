@@ -1,18 +1,20 @@
 # SAM 3 TRT
 
-Segment images with text, boxes or clicks. Python and C++ share one TensorRT runtime, including CUDA preprocessing and mask generation.
+Segment images with text, boxes or clicks. Python calls the same C++ TensorRT runtime through pybind11, including CUDA preprocessing and mask generation.
 
 ## Build a plan
 
-Skip this step if you already have a compatible plan. Otherwise, request access to [facebook/sam3](https://huggingface.co/facebook/sam3), set `HF_TOKEN` and run from the repository root.
+Already have a compatible plan? [Run the demos](#run-the-demos). Otherwise, request access to [facebook/sam3](https://huggingface.co/facebook/sam3), set `HF_TOKEN` and run from the repository root.
 
 ```bash
-python -m pip install ".[export,fp16]"
+python -m pip install ".[export]"
 sam3-export pcs
-sam3-build pcs --precision fp16
+sam3-build pcs
 ```
 
-Run `sam3-build` on the target GPU with the TensorRT Python bindings installed. If you export elsewhere, copy the entire `exports/sam3_pcs/onnx/` directory and install `".[fp16]"` on the target first.
+Both commands run Python. `sam3-export` uses PyTorch to write FP32 ONNX. `sam3-build` uses the TensorRT Python bindings on the target GPU to build an **FP16 plan by default**. Use `--precision fp32` to opt into FP32.
+
+If you export elsewhere, copy the entire `exports/sam3_pcs/onnx/` directory to the target and run `python -m pip install ".[fp16]"` there before building.
 
 Text prompts use `model.plan` and `tokenizer.json`. Both demos tokenize on the CPU at runtime. For boxes or clicks, replace `pcs` with `box` or `points` in both commands. These plans need no tokenizer.
 
@@ -33,7 +35,7 @@ CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=$arch" python -m pip install . ./bindings
 python examples/demo.py "cat"
 ```
 
-The native API takes RGB NumPy arrays. Inference needs neither PyTorch nor the TensorRT Python bindings.
+The first package provides the Python API and tools. The second builds the required C++ extension. Inference takes RGB NumPy arrays and runs without PyTorch or the TensorRT Python bindings.
 
 ```python
 import cv2
@@ -67,7 +69,7 @@ cmake --build build -j
 
 `R` clears the result. `Q` quits. Prompts support up to 30 tokens. Use `--help` for custom paths.
 
-See the [runtime guide](docs/runtime.md) for scored crops, multiple prompts per image and mask refinement, or [testing](docs/testing.md) for the reference runtime and parity checks.
+See the [runtime guide](docs/runtime.md) for scored crops, multiple prompts per image and mask refinement, or [testing](docs/testing.md) for CPU and GPU checks.
 
 ## Benchmarks
 

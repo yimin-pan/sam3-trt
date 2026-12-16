@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from sam3_trt import MODEL_DIRS
+from sam3_trt import MODEL_DIRS, Detector, Tracker
 
 
 def plan(mode):
@@ -17,12 +17,9 @@ def plan(mode):
     return path
 
 
-@pytest.fixture(scope="module")
-def native():
+@pytest.fixture(scope="module", autouse=True)
+def require_bindings():
     pytest.importorskip("_sam3_trt", exc_type=ModuleNotFoundError)
-    import sam3_trt
-
-    return sam3_trt
 
 
 @pytest.fixture(scope="module")
@@ -34,53 +31,29 @@ def rgb():
 
 
 @pytest.fixture(scope="module")
-def detector(native):
+def detector():
     tokenizer = os.environ.get("SAM3_TOKENIZER", MODEL_DIRS["pcs"] / "onnx/tokenizer.json")
-    return native.Detector(plan("pcs"), tokenizer)
+    return Detector(plan("pcs"), tokenizer)
 
 
-def assert_mask_agreement(actual, expected):
-    assert actual.shape == expected.shape
-    assert actual.dtype == expected.dtype == np.uint8
-    union = np.count_nonzero(actual | expected)
-    assert np.count_nonzero(actual & expected) >= 0.98 * union
+def test_live_prompt_switching(detector, rgb):
+    cats, scores = detector.instances(rgb, "cat")
+    dogs, _ = detector.instances(rgb, "dog")
+    repeat, repeat_scores = detector.instances(rgb, "cat")
+    assert len(cats) > 0 and len(dogs) == 0
+    np.testing.assert_array_equal(cats, repeat)
+    np.testing.assert_allclose(scores, repeat_scores, atol=1e-5)
 
 
-def test_detector_matches_reference(native, rgb):
-    path = plan("pcs")
-    pytest.importorskip("tensorrt")
-    torch = pytest.importorskip("torch")
-    from sam3_trt.pcs import Detector as ReferenceDetector
-
-    tokenizer = os.environ.get("SAM3_TOKENIZER", MODEL_DIRS["pcs"] / "onnx/tokenizer.json")
-    prompts = ("cat", "dog")
-    reference = ReferenceDetector(path, tokenizer)
-    expected = [reference.instances(rgb, text) for text in prompts]
-    del reference  # Avoid keeping two copies of the plan resident on Jetson.
-    torch.cuda.empty_cache()
-    model = native.Detector(path, tokenizer)
-    for text, (masks, scores) in zip(prompts, expected):
-        actual, confidence = model.instances(rgb, text)
-        np.testing.assert_allclose(confidence, scores, atol=0.02, rtol=0)
-        assert actual.shape == masks.shape
-        for a, b in zip(actual, masks):
-            assert_mask_agreement(a, b)
-
-
-@pytest.mark.parametrize("mode", ["box", "points"])
-def test_tracker_matches_reference(native, rgb, mode):
-    path = plan(mode)
-    pytest.importorskip("tensorrt")
-    torch = pytest.importorskip("torch")
-    from sam3_trt.tracker import Tracker as ReferenceTracker
-
-    prompts = [[(493, 205, 1), (410, 241, 0)]] if mode == "points" else [(335, 179, 454, 313)]
-    reference = ReferenceTracker(path, mode)
-    expected = reference.segment(rgb, prompts)
-    del reference
-    torch.cuda.empty_cache()
-    assert expected.any()
-    assert_mask_agreement(native.Tracker(path, mode).segment(rgb, prompts), expected)
+def test_semantic_head(detector, rgb):
+    try:
+        mask = detector.semantic(rgb, "cat")
+    except RuntimeError as error:
+        if "no semantic_seg output" in str(error):
+            pytest.skip("This plan was built with --instances-only")
+        raise
+    assert mask.shape == rgb.shape[:2] and mask.dtype == np.uint8
+    assert np.isin(mask, [0, 255]).all() and mask.any()
 
 
 def test_crops_scores_overlaps_and_ownership(detector, rgb):
@@ -118,9 +91,9 @@ def test_crops_scores_overlaps_and_ownership(detector, rgb):
     assert detector.segment(rgb, "cat")[1] == count
 
 
-def test_split_encoder_reuses_one_frame(native, detector, rgb):
+def test_split_encoder_reuses_one_frame(detector, rgb):
     tokenizer = os.environ.get("SAM3_TOKENIZER", MODEL_DIRS["decoder"] / "onnx/tokenizer.json")
-    model = native.Detector(plan("decoder"), tokenizer, encoder=plan("encoder"))
+    model = Detector(plan("decoder"), tokenizer, encoder=plan("encoder"))
     first, second, repeat = model.instances_many(rgb, ["cat", "dog", "cat"])
     assert first and not second and len(first) == len(repeat)
     for a, b in zip(first, repeat):
@@ -132,8 +105,8 @@ def test_split_encoder_reuses_one_frame(native, detector, rgb):
     assert model.labels(rgb, "cat").any()
 
 
-def test_refinement_with_and_without_prior(native, detector, rgb):
-    tracker = native.Tracker(plan("refine"), "refine")
+def test_refinement_with_and_without_prior(detector, rgb):
+    tracker = Tracker(plan("refine"), "refine")
     union, _ = detector.segment(rgb, "cat")
     y, x = np.argwhere(union)[np.count_nonzero(union) // 2]
     positive = (int(x), int(y), 1)
@@ -148,15 +121,28 @@ def test_refinement_with_and_without_prior(native, detector, rgb):
 
 
 @pytest.mark.parametrize("mode", ["box", "points"])
-def test_tracker_plan(native, mode, rgb):
-    tracker = native.Tracker(plan(mode), mode)
+def test_tracker_plan(mode, rgb):
+    tracker = Tracker(plan(mode), mode)
     prompts = [[(250, 230, 1), (0, 0, 0)]] if mode == "points" else [(190, 170, 340, 320)]
     labels = tracker.segment(rgb, prompts)
     assert labels.shape == rgb.shape[:2] and labels.dtype == np.uint8
     assert labels.max() == 1
 
+    # Change the dynamic dimensions, then repeat with preview coordinates.
+    if mode == "points":
+        group = prompts + [[(493, 205, 1), (410, 241, 0), (0, 0, 0)]]
+        preview = [[(500, 460, 1), (0, 0, 0)]]
+    else:
+        group = prompts + [(335, 179, 454, 313)]
+        preview = [(380, 340, 680, 640)]
+    multiple = tracker.segment(rgb, group)
+    assert multiple.shape == labels.shape and np.isin(multiple, [0, 1, 2]).all()
+    height, width = rgb.shape[:2]
+    repeat = tracker.segment(rgb, preview, prompt_size=(width * 2, height * 2))
+    np.testing.assert_array_equal(labels, repeat)
+
 
 @pytest.mark.parametrize("actual,requested", [("points", "refine"), ("refine", "points")])
-def test_wrong_tracker_plan(native, actual, requested):
+def test_wrong_tracker_plan(actual, requested):
     with pytest.raises(ValueError, match=requested):
-        native.Tracker(plan(actual), requested)
+        Tracker(plan(actual), requested)

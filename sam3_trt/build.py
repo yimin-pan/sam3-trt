@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 from . import MODEL_DIRS
 
 
+_DEFAULT_PRECISION = "fp16"
+
 # (minimum, preferred, maximum) for the dynamic dimensions in the tracker exports.
 _PROFILES = {
     "input_boxes": ((1, 1, 4), (1, 1, 4), (1, 32, 4)),
@@ -18,8 +20,14 @@ _PROFILES = {
 
 def _convert_fp16(source, destination):
     """Produce a typed FP16 graph with the original external I/O types."""
-    import onnx
-    from onnxconverter_common.float16 import convert_float_to_float16
+    try:
+        import onnx
+        from onnxconverter_common.float16 import convert_float_to_float16
+    except ModuleNotFoundError as exc:
+        raise ImportError(
+            "TensorRT 11+ FP16 builds require ONNX conversion tools. "
+            'Run python -m pip install onnx "onnxconverter-common>=1.16" or use --precision fp32.'
+        ) from exc
 
     model = onnx.load(source)
     # Explicit casts in SAM's attention mask and prompt branches must match
@@ -86,8 +94,8 @@ def _compile(trt, source, *, fp16_flag, instances_only, fp32):
     return plan
 
 
-def build_engine(onnx_path, plan_path, *, precision="fp32", instances_only=False):
-    """Compile an original FP32 SAM 3 export and atomically replace the plan."""
+def build_engine(onnx_path, plan_path, *, precision=_DEFAULT_PRECISION, instances_only=False):
+    """Compile an FP32 SAM 3 export into an FP16 (default) or FP32 plan."""
     source, target = Path(onnx_path), Path(plan_path)
     if not source.is_file():
         raise FileNotFoundError(source)
@@ -107,7 +115,7 @@ def build_engine(onnx_path, plan_path, *, precision="fp32", instances_only=False
             converted = temp / "model.onnx"
             _convert_fp16(source, converted)
             source = converted
-        print(f"Building {target} with TensorRT {trt.__version__}", flush=True)
+        print(f"Building {precision.upper()} plan {target} with TensorRT {trt.__version__}", flush=True)
         engine = _compile(
             trt, source, fp16_flag=fp16 and not typed,
             instances_only=instances_only, fp32=not fp16,
@@ -122,7 +130,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", help="Model name or path to an FP32 ONNX file")
     parser.add_argument("plan", nargs="?", type=Path, help="Output .plan file (required for an ONNX path)")
-    parser.add_argument("--precision", choices=("fp16", "fp32"), default="fp32")
+    parser.add_argument(
+        "--precision", choices=("fp16", "fp32"), default=_DEFAULT_PRECISION,
+        help="Plan precision (default %(default)s)",
+    )
     parser.add_argument("--instances-only", action="store_true", help="Omit the PCS semantic output")
     args = parser.parse_args()
     source, plan = args.source, args.plan

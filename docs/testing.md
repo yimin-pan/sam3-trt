@@ -2,18 +2,18 @@
 
 ## Python
 
-Run from the repository root. The reference implementation uses CUDA-enabled PyTorch and the TensorRT Python bindings. It is available through `sam3_trt.pcs.Detector` and `sam3_trt.tracker.Tracker`. The demo uses this implementation when the native extension is absent.
+Run from the repository root. The export tests use PyTorch and ONNX. The inference tests use the C++ runtime through pybind11.
 
 ```bash
-python -m pip install ".[runtime,export,fp16]" pytest
+python -m pip install ".[export]" pytest
 python -m pytest -q tests
 ```
 
 CPU tests cover prompt encoding, export contracts, FP16 mask selection, input validation and demo controls. To check the exported tokenizer against the original processor, cache the checkpoint first and set `SAM3_TOKENIZER`.
 
-## GPU parity
+## GPU inference
 
-Install the [native extension](../README.md#python) and build the plans you want to test. The native tests find plans in their default export directories. You can also specify `SAM3_PLAN`, `SAM3_BOX_PLAN`, `SAM3_POINTS_PLAN`, `SAM3_REFINE_PLAN`, `SAM3_ENCODER_PLAN` and `SAM3_DECODER_PLAN` individually.
+Install the [Python bindings](../README.md#python) and build the plans you want to test. The tests find plans in their default export directories. You can also specify `SAM3_PLAN`, `SAM3_BOX_PLAN`, `SAM3_POINTS_PLAN`, `SAM3_REFINE_PLAN`, `SAM3_ENCODER_PLAN` and `SAM3_DECODER_PLAN` individually.
 
 ```bash
 export SAM3_PLAN="$PWD/exports/sam3_pcs/trt/model.plan"
@@ -23,7 +23,7 @@ export SAM3_REFINE_PLAN="$PWD/exports/sam3_refine/trt/model.plan"
 python -m pytest -q -rs tests
 ```
 
-The parity tests compare the native and reference runtimes on the same plans, with a minimum mask IoU of 0.98 and absolute score tolerance of 0.02. Other tests cover overlapping crops, the GPU union, repeated prompts and mask priors. Check the skip summary for missing plans or dependencies.
+The tests compare split and single-plan masks, verify that the GPU union matches the individual masks, and exercise prompt switching, tracker inputs and mask priors. Check the skip summary for missing plans or dependencies.
 
 ## C++
 
