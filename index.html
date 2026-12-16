@@ -96,9 +96,9 @@
     <section class="section wrap" id="quickstart" aria-labelledby="start-title">
       <div class="explanation">
         <h2 id="start-title">Quickstart</h2>
-        <p>Both demos need a C++17 compiler, CMake 3.19+, the CUDA Toolkit and development libraries for TensorRT and OpenCV.</p>
+        <p>Both demos need a C++17 compiler, CMake 3.19+, the CUDA Toolkit and development libraries for TensorRT and OpenCV. CMake detects the <a href="https://developer.nvidia.com/cuda/gpus">GPU architecture</a> automatically.</p>
         <p id="language-deps">Python calls C++ through pybind11. Use Python 3.10+ with development headers. For <code>cv2</code>, use Jetson’s system package or install <code>opencv-python</code>.</p>
-        <p id="requirements">For export, request access to <a href="https://huggingface.co/facebook/sam3">facebook/sam3</a> and set <code>HF_TOKEN</code>. Install the TensorRT Python bindings on the GPU machine that builds the plan.</p>
+        <p id="requirements">Request access to <a href="https://huggingface.co/facebook/sam3">facebook/sam3</a> and set <code>HF_TOKEN</code>. Install the <a href="https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/install-pip.html">TensorRT Python package</a> on the GPU machine that builds the plan.</p>
         <label class="switch"><input type="checkbox" id="have-plan">I already have a TensorRT plan</label>
       </div>
       <div class="commands">
@@ -112,14 +112,11 @@
         <pre tabindex="0" aria-label="Shell commands"><code id="commands">git clone https://github.com/yimin-pan/sam3-trt.git
 cd sam3-trt
 git switch feat/unified-tensorrt-runtime
-arch=87  # Jetson Orin. Use 120 for RTX 5090.
 
-CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=$arch" \
-  python -m pip install ".[export]" ./bindings
-sam3-export pcs
+python -m pip install ".[export]"
 sam3-build pcs
 python examples/demo.py "cat"</code></pre>
-        <p class="code-note" id="build-note">The Python tools export FP32 ONNX and build an FP16 plan by default. For boxes or points, replace <code>pcs</code> with <code>box</code> or <code>points</code>. Press <code>T</code> to change the text prompt.</p>
+        <p class="code-note" id="build-note"><code>sam3-build</code> exports ONNX once and builds an FP16 plan by default. For boxes or points, replace <code>pcs</code> with <code>box</code> or <code>points</code>. Press <code>T</code> to change the text prompt.</p>
       </div>
     </section>
 

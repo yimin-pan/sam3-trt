@@ -124,16 +124,13 @@ function quickstart(next) {
     ? 'Place a compatible <code>model.plan</code> and <code>tokenizer.json</code> in the cloned directory or adjust the paths above. Inference runs without PyTorch or the TensorRT Python bindings.'
     : defaultNote;
   if (python) {
-    const pkg = ready ? '.' : '".[export]"';
-    lines.push('CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=$arch" \\',
-               '  python -m pip install ' + pkg + ' ./bindings');
+    lines.push(ready ? 'python -m pip install .' : 'python -m pip install ".[export]"');
   } else if (!ready) {
-    lines.push('python -m pip install ".[export]"');
+    lines.push('python -m pip install -Cwheel.cmake=false ".[export]"');
   }
-  if (!ready) lines.push('sam3-export pcs', 'sam3-build pcs');
+  if (!ready) lines.push('sam3-build pcs');
   if (!python) {
-    lines.push('cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \\',
-               '  -DCMAKE_CUDA_ARCHITECTURES=$arch', 'cmake --build build -j');
+    lines.push('cmake -S . -B build -DCMAKE_BUILD_TYPE=Release', 'cmake --build build -j');
   }
   const executable = python ? 'python examples/demo.py' : './build/sam3_demo';
   const paths = ready ? ' \\\n  --plan=model.plan --tokenizer=tokenizer.json' : '';
